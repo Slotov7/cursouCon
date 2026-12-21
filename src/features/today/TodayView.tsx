@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import {
   createPreparation,
   acceptStudyCycleAction,
@@ -28,8 +28,17 @@ import {
   preparePomodoroNotifications,
 } from "./pomodoroNotification";
 import { ReviewQueue } from "./ReviewQueue";
+import { getDailyQuote } from "./motivationalQuotes";
+import { StudyReviewHub } from "./StudyReviewHub";
+import { StudyRecommendation } from "./StudyRecommendation";
+import { ExamPriority } from "./ExamPriority";
+import {
+  nextCalendarDate,
+  proposeStudyDayAdjustment,
+  type StudyDayAdjustmentProposal,
+} from "./studyDayAdjustment";
 import { NotesPanel } from "../materials/NotesPanel";
-import { displayTimezone } from "../../shared/date";
+import { dateKeyForTimezone, displayTimezone } from "../../shared/date";
 import {
   buttonLightClass,
   buttonOutlineLightClass,
@@ -51,6 +60,9 @@ type TodayViewProps = {
   error: string | null;
   onOpenPlan: (step?: "preparation" | "subject" | "task") => void;
   onDataChanged: () => void;
+  onOpenCards: () => void;
+  onOpenQuestions: () => void;
+  onOpenSubjectQuestions: (subjectId: string) => void;
 };
 
 type PomodoroPhase = "focus" | "short_break" | "long_break";
@@ -78,6 +90,9 @@ export function TodayView({
   error,
   onOpenPlan,
   onDataChanged,
+  onOpenCards,
+  onOpenQuestions,
+  onOpenSubjectQuestions,
 }: TodayViewProps) {
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
@@ -88,6 +103,12 @@ export function TodayView({
   const [sessionDifficulty, setSessionDifficulty] = useState<StudySessionDifficulty | null>(null);
   const [sessionNextSteps, setSessionNextSteps] = useState("");
   const [recoveryMinutes, setRecoveryMinutes] = useState("");
+  const [isAdjustmentOpen, setIsAdjustmentOpen] = useState(false);
+  const [quoteOffset, setQuoteOffset] = useState(0);
+  const [adjustmentMinutes, setAdjustmentMinutes] = useState("60");
+  const [adjustmentDate, setAdjustmentDate] = useState("");
+  const [adjustmentProposal, setAdjustmentProposal] = useState<StudyDayAdjustmentProposal | null>(null);
+  const [isApplyingAdjustment, setIsApplyingAdjustment] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const [pomodoroSettings, setPomodoroSettings] = useState(readPomodoroSettings);
   const [pomodoroPhase, setPomodoroPhase] = useState<PomodoroPhase>("focus");
@@ -100,6 +121,7 @@ export function TodayView({
   const [isPomodoroTransitioning, setIsPomodoroTransitioning] = useState(false);
   const [pomodoroMessage, setPomodoroMessage] = useState<string | null>(null);
   const [contextTaskId, setContextTaskId] = useState<string | null>(null);
+  const [contextNoteDirty, setContextNoteDirty] = useState(false);
   const [contextMaterials, setContextMaterials] = useState<MaterialSummary[]>([]);
   const [contextLoading, setContextLoading] = useState(false);
   const [contextError, setContextError] = useState<string | null>(null);
@@ -110,8 +132,11 @@ export function TodayView({
   };
   const activeSession = dailyPlan?.activeSession ?? null;
   const cycleSuggestion = dailyPlan?.cycleSuggestion ?? null;
+  const dailyQuote = getDailyQuote(dateKeyForTimezone(timezone), quoteOffset);
+  const pendingSyncedStatusRef = useRef<"active" | "paused" | null>(null);
 
   useEffect(() => {
+    pendingSyncedStatusRef.current = null;
     setPomodoroLinkedToSession(false);
   }, [activeSession?.id]);
 
@@ -120,6 +145,9 @@ export function TodayView({
     setSessionSummaryMarkdown(activeSession?.summaryMarkdown ?? "");
     setSessionDifficulty(activeSession?.difficulty ?? null);
     setSessionNextSteps(activeSession?.nextSteps ?? "");
+  }, [activeSession?.id]);
+
+  useEffect(() => {
     setRecoveryMinutes(
       activeSession?.status === "interrupted"
         ? Math.ceil((activeSession.effectiveSeconds ?? 0) / 60).toString()
@@ -158,9 +186,26 @@ export function TodayView({
     if (contextTaskId) document.getElementById("task-study-context")?.focus();
   }, [contextTaskId]);
 
+  const confirmDiscardContextNote = () =>
+    !contextNoteDirty || window.confirm("Descartar as alterações não salvas da anotação deste estudo?");
+
+  const handleCloseContext = () => {
+    if (!confirmDiscardContextNote()) return;
+    setContextTaskId(null);
+  };
+
   const handleOpenContext = (task: StudyTaskSummary) => {
+    if (contextTaskId === task.id) return;
+    if (contextTaskId && !confirmDiscardContextNote()) return;
     setContextTaskId(task.id);
   };
+
+  useEffect(() => {
+    setAdjustmentProposal(null);
+    if (activeSession) {
+      setIsAdjustmentOpen(false);
+    }
+  }, [activeSession?.id, dailyPlan?.tasks]);
 
   const handleOpenExternalMaterial = async (materialId: string) => {
     setContextError(null);
@@ -198,10 +243,22 @@ export function TodayView({
   }, [pomodoroRunning]);
 
   useEffect(() => {
-    if (!pomodoroLinkedToSession || isPomodoroTransitioning) return;
+    if (!pomodoroLinkedToSession) {
+      pendingSyncedStatusRef.current = null;
+      return;
+    }
+    if (isPomodoroTransitioning) return;
     if (!activeSession) {
+      pendingSyncedStatusRef.current = null;
       setPomodoroLinkedToSession(false);
       return;
+    }
+    if (pendingSyncedStatusRef.current !== null) {
+      if (activeSession.status === pendingSyncedStatusRef.current) {
+        pendingSyncedStatusRef.current = null;
+      } else {
+        return;
+      }
     }
     const expectedStatus = pomodoroPhase === "focus" ? "active" : "paused";
     if (activeSession.status !== expectedStatus) setPomodoroRunning(false);
@@ -238,6 +295,7 @@ export function TodayView({
               sessionId: activeSession.id,
               effectiveSeconds: getElapsedSeconds(activeSession, Date.now()),
             });
+            pendingSyncedStatusRef.current = "paused";
             onDataChanged();
           } catch (operationError: unknown) {
             setPomodoroRunning(false);
@@ -275,6 +333,7 @@ export function TodayView({
         if (pomodoroLinkedToSession && activeSession?.status === "paused") {
           try {
             await resumeStudySession({ sessionId: activeSession.id });
+            pendingSyncedStatusRef.current = "active";
             onDataChanged();
           } catch (operationError: unknown) {
             setPomodoroRunning(false);
@@ -358,15 +417,15 @@ export function TodayView({
 
   const handlePause = async () => {
     if (!activeSession || activeSession.status !== "active") return;
-    if (pomodoroLinkedToSession) setPomodoroRunning(false);
     setActionError(null);
     setActionMessage(null);
     setPendingTaskId(activeSession.taskId);
     try {
       await pauseStudySession({
         sessionId: activeSession.id,
-        effectiveSeconds: getElapsedSeconds(activeSession, now),
+        effectiveSeconds: getElapsedSeconds(activeSession, Date.now()),
       });
+      if (pomodoroLinkedToSession) setPomodoroRunning(false);
       setActionMessage("Sessão pausada. O tempo não acumulou.");
       onDataChanged();
     } catch (operationError: unknown) {
@@ -429,17 +488,20 @@ export function TodayView({
 
   const handleFinish = async (taskStatus: "completed" | "partial") => {
     if (!activeSession) return;
-    let effectiveSeconds = getElapsedSeconds(activeSession, now);
+    let effectiveSeconds = getElapsedSeconds(activeSession, Date.now());
     if (activeSession.status === "interrupted") {
-      const minutes = Number(recoveryMinutes);
       const minimumMinutes = Math.ceil(activeSession.effectiveSeconds / 60);
+      if (!recoveryMinutes.trim()) {
+        setActionError(`Informe um tempo confirmado entre ${minimumMinutes} e 10.080 minutos.`);
+        return;
+      }
+      const minutes = Number(recoveryMinutes);
       if (!Number.isInteger(minutes) || minutes < minimumMinutes || minutes > 10_080) {
         setActionError(`Informe um tempo confirmado entre ${minimumMinutes} e 10.080 minutos.`);
         return;
       }
       effectiveSeconds = minutes * 60;
     }
-    if (pomodoroLinkedToSession) setPomodoroRunning(false);
     setActionError(null);
     setActionMessage(null);
     setPendingTaskId(activeSession.taskId);
@@ -507,6 +569,58 @@ export function TodayView({
       return false;
     } finally {
       setPendingTaskId(null);
+    }
+  };
+
+  const openTimeAdjustment = () => {
+    if (!dailyPlan) return;
+    setAdjustmentDate(nextCalendarDate(dailyPlan.date));
+    setAdjustmentMinutes("60");
+    setAdjustmentProposal(null);
+    setIsAdjustmentOpen(true);
+  };
+
+  const applyTimeAdjustment = async () => {
+    if (!adjustmentProposal || !dailyPlan || isApplyingAdjustment) return;
+    const earliestDate = nextCalendarDate(dailyPlan.date);
+    if (adjustmentDate < earliestDate) {
+      setActionError(`Escolha uma data a partir de ${formatReviewDate(earliestDate)}.`);
+      return;
+    }
+    if (adjustmentProposal.rescheduledTasks.length === 0) {
+      setActionMessage("O plano já cabe no tempo informado; nenhuma tarefa precisou ser reagendada.");
+      setIsAdjustmentOpen(false);
+      setAdjustmentProposal(null);
+      return;
+    }
+
+    setActionError(null);
+    setActionMessage(null);
+    setIsApplyingAdjustment(true);
+    let movedCount = 0;
+    try {
+      for (const task of adjustmentProposal.rescheduledTasks) {
+        setPendingTaskId(task.id);
+        await rescheduleStudyTask({ taskId: task.id, scheduledFor: adjustmentDate });
+        movedCount += 1;
+      }
+      setActionMessage(
+        `${movedCount} ${movedCount === 1 ? "estudo reagendado" : "estudos reagendados"} para ${formatReviewDate(adjustmentDate)}. Seu histórico foi preservado.`,
+      );
+      setIsAdjustmentOpen(false);
+      setAdjustmentProposal(null);
+    } catch (operationError: unknown) {
+      const detail = getDesktopErrorMessage(operationError);
+      setActionError(
+        movedCount > 0
+          ? `${movedCount} de ${adjustmentProposal.rescheduledTasks.length} estudos foram reagendados antes da falha. Confira o plano atualizado: ${detail}`
+          : detail,
+      );
+      setAdjustmentProposal(null);
+    } finally {
+      setPendingTaskId(null);
+      setIsApplyingAdjustment(false);
+      onDataChanged();
     }
   };
 
@@ -626,6 +740,27 @@ export function TodayView({
         </section>
       )}
 
+      {!activeSession && (
+        <figure className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-card/80 px-5 py-3.5 shadow-xs">
+          <div className="min-w-0 flex-1">
+            <blockquote className="text-xs italic leading-relaxed text-ink sm:text-sm">
+              “{dailyQuote.text}”
+            </blockquote>
+            <figcaption className="mt-1 text-[11px] font-semibold text-muted">
+              — {dailyQuote.author}
+            </figcaption>
+          </div>
+          <button
+            type="button"
+            onClick={() => setQuoteOffset((current) => current + 1)}
+            className={`${buttonQuietClass} shrink-0 px-2.5 py-1 text-[11px]`}
+            title="Ver outra frase motivacional"
+          >
+            ↻ Outra frase
+          </button>
+        </figure>
+      )}
+
       {/* 1. Hero Study Banner - Clean Typography & Tactile Glass Surface */}
       <section className="glass-hero relative overflow-hidden rounded-3xl p-6 text-white shadow-xl lg:p-8 border border-white/12">
         <div className="relative z-10 grid gap-4 max-w-3xl">
@@ -648,6 +783,21 @@ export function TodayView({
               </span>
             )}
           </div>
+
+          {!activeSession && (dailyPlan?.reviews.length ?? 0) > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300/30 bg-amber-950/20 px-3 py-2.5">
+              <p className="text-xs leading-relaxed text-amber-50">
+                Você tem {dailyPlan?.reviews.length} revisão(ões) vencida(s). Vale recuperar esses pontos antes de avançar para conteúdo novo.
+              </p>
+              <button
+                type="button"
+                className={`${buttonOutlineLightClass} min-h-9 px-3 text-xs`}
+                onClick={() => document.getElementById("review-queue-title")?.scrollIntoView({ behavior: "smooth", block: "center" })}
+              >
+                Ir para revisões
+              </button>
+            </div>
+          )}
 
           {/* Main Title */}
           <div>
@@ -676,11 +826,16 @@ export function TodayView({
           )}
 
           {/* Action Button Bar */}
-          <div className="flex flex-wrap items-center gap-3 pt-2">
+          <div data-tour="today-hero-cta" className="flex flex-wrap items-center gap-3 pt-2">
             {activeSession?.status === "interrupted" ? null : activeSession?.status === "paused" ? (
-              <button className={buttonPrimaryClass} type="button" onClick={handleResumePomodoro} disabled={isBusy}>
-                ▶ {pomodoroPhase === "focus" ? "Retomar Sessão" : "Continuar Intervalo"}
-              </button>
+              <>
+                <button className={buttonPrimaryClass} type="button" onClick={() => void handleResume()} disabled={isBusy}>
+                  ▶ Retomar Sessão
+                </button>
+                <button className={buttonOutlineLightClass} type="button" onClick={() => handleFinish("completed")} disabled={isBusy}>
+                  ✓ Concluir Sessão
+                </button>
+              </>
             ) : activeSession?.status === "active" ? (
               <>
                 <button className={buttonPrimaryClass} type="button" onClick={() => handleFinish("completed")} disabled={isBusy}>
@@ -850,8 +1005,12 @@ export function TodayView({
               <h3 id="task-context-title" className="mt-1 font-heading text-lg font-bold text-ink">{contextTask.title}</h3>
               <p className="mt-1 text-xs text-muted">{contextTask.materialName ?? "Sem material vinculado"} · {contextTask.subjectName ?? "Sem assunto vinculado"}</p>
             </div>
-            <button type="button" className={buttonQuietClass} onClick={() => setContextTaskId(null)}>Fechar</button>
+            <button type="button" className={buttonQuietClass} onClick={handleCloseContext}>Fechar</button>
           </div>
+          {contextTask.subjectId && <div>
+            <button type="button" className={buttonSecondaryClass} disabled={contextNoteDirty} onClick={() => { if (contextTask.subjectId) onOpenSubjectQuestions(contextTask.subjectId); }}>Praticar questões deste assunto</button>
+            {contextNoteDirty && <p className="mt-1 text-xs text-muted">Salve ou descarte as alterações da nota antes de abrir as questões.</p>}
+          </div>}
           {contextLoading && <p className="text-sm text-muted" aria-live="polite">Carregando material da tarefa...</p>}
           {contextError && <p className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-600" role="alert">{contextError}</p>}
           {!contextLoading && contextTask.materialId && !contextMaterial && !contextError && (
@@ -859,7 +1018,7 @@ export function TodayView({
           )}
           {contextMaterial?.mimeType === "application/pdf" && !contextMaterial.sourceUrl && (
             <Suspense fallback={<p className="text-sm text-muted">Abrindo leitor PDF...</p>}>
-              <PdfReader material={contextMaterial} onClose={() => setContextTaskId(null)} onMaterialUpdated={(updated) =>
+              <PdfReader material={contextMaterial} onClose={handleCloseContext} onMaterialUpdated={(updated) =>
                 setContextMaterials((current) => current.map((item) => item.id === updated.id ? updated : item))
               } />
             </Suspense>
@@ -871,11 +1030,14 @@ export function TodayView({
           )}
           {(contextTask.materialId || contextTask.subjectId) && !contextLoading && (
             <NotesPanel key={contextTask.id} plan={plan} materials={contextMaterials}
-              refreshKey={0} contextMaterialId={contextTask.materialId} contextSubjectId={contextTask.subjectId} />
+              refreshKey={0} contextMaterialId={contextTask.materialId} contextSubjectId={contextTask.subjectId} onDirtyChange={setContextNoteDirty} />
           )}
         </section>
       )}
 
+      {dailyPlan && plan && <ExamPriority date={dailyPlan.date} plan={plan} dailyPlan={dailyPlan} onOpenPlan={() => onOpenPlan()} />}
+      {dailyPlan && plan && <StudyRecommendation date={dailyPlan.date} plan={plan} onOpenSubject={onOpenSubjectQuestions} />}
+      {dailyPlan && <StudyReviewHub date={dailyPlan.date} reviewCount={dailyPlan.reviews.length} onOpenCards={onOpenCards} onOpenQuestions={onOpenQuestions} />}
       {dailyPlan && <ReviewQueue reviews={dailyPlan.reviews} onDataChanged={onDataChanged} timezone={timezone} />}
 
       {/* Daily metrics stay available without delaying the next study action. */}
@@ -927,19 +1089,107 @@ export function TodayView({
               <Eyebrow>Seu plano do dia</Eyebrow>
               <h3 className="mt-1 font-heading text-lg font-bold text-ink">Estudos de hoje</h3>
             </div>
-            {tasksToRender.length > 0 && (
-            <button
-              type="button"
-              onClick={openTaskPlanner}
-              className={`${buttonSecondaryClass} px-3 py-1.5 text-xs`}
-            >
-              + Adicionar estudo
-            </button>
-            )}
+            <div className="flex flex-wrap gap-2">
+              {tasksToRender.filter((task) => task.status === "pending" || task.status === "partial").length > 1 && !activeSession && (
+                <button
+                  type="button"
+                  onClick={openTimeAdjustment}
+                  className={`${buttonSecondaryClass} px-3 py-1.5 text-xs`}
+                  aria-expanded={isAdjustmentOpen}
+                >
+                  Tenho menos tempo
+                </button>
+              )}
+              {tasksToRender.length > 0 && (
+                <button
+                  type="button"
+                  onClick={openTaskPlanner}
+                  className={`${buttonSecondaryClass} px-3 py-1.5 text-xs`}
+                >
+                  + Adicionar estudo
+                </button>
+              )}
+            </div>
           </div>
 
           {actionError && <p className="mt-4 rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-600">{actionError}</p>}
           {actionMessage && <p className="mt-4 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-600 font-medium">{actionMessage}</p>}
+
+          {isAdjustmentOpen && (
+            <section className="mt-4 grid gap-3 rounded-xl border border-blue-500/25 bg-blue-500/5 p-4" aria-labelledby="time-adjustment-title">
+              <div>
+                <h4 id="time-adjustment-title" className="text-sm font-bold text-ink">Ajustar o plano ao tempo disponível</h4>
+                <p className="mt-1 text-xs leading-relaxed text-muted">
+                  A prévia mantém a ordem dos estudos e preserva os concluídos. Tarefas que não couberem serão propostas para outra data; nada muda até você confirmar.
+                </p>
+              </div>
+              {!adjustmentProposal ? (
+                <form
+                  className="grid gap-3 sm:grid-cols-[minmax(140px,.6fr)_minmax(180px,1fr)_auto_auto] sm:items-end"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    const minutes = Number(adjustmentMinutes);
+                    const proposal = proposeStudyDayAdjustment(tasksToRender, minutes, activeSession?.taskId ?? null);
+                    if (!proposal) {
+                      setActionError("Informe entre 1 e 1.440 minutos e tenha pelo menos dois estudos pendentes para ajustar.");
+                      return;
+                    }
+                    setActionError(null);
+                    setAdjustmentProposal(proposal);
+                  }}
+                >
+                  <label className={fieldClass}>
+                    Tenho (minutos)
+                    <input className={inputClass} type="number" min="1" max="1440" step="1" value={adjustmentMinutes} onChange={(event) => setAdjustmentMinutes(event.target.value)} required />
+                  </label>
+                  <label className={fieldClass}>
+                    Reagendar o restante para
+                    <input className={inputClass} type="date" min={dailyPlan ? nextCalendarDate(dailyPlan.date) : undefined} value={adjustmentDate} onChange={(event) => setAdjustmentDate(event.target.value)} required />
+                  </label>
+                  <button type="submit" className={`${buttonPrimaryClass} text-xs`} disabled={isBusy}>Ver prévia</button>
+                  <button type="button" className={`${buttonQuietClass} text-xs`} onClick={() => setIsAdjustmentOpen(false)} disabled={isBusy}>Cancelar</button>
+                </form>
+              ) : (
+                <div className="grid gap-3">
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="rounded-lg border border-emerald-500/20 bg-emerald-500/5 p-3">
+                      <p className="text-xs font-bold text-ink">Manter hoje · até {adjustmentMinutes} min</p>
+                      <ul className="mt-2 grid gap-1.5 text-xs text-muted">
+                        {adjustmentProposal.keptTasks.map((task, index) => (
+                          <li key={task.id}>
+                            {index + 1}. {task.title} · {task.plannedMinutes} min
+                            {index === 0 && adjustmentProposal.suggestedMinutesForFirstTask !== null && adjustmentProposal.suggestedMinutesForFirstTask < task.plannedMinutes
+                              ? ` (sugestão: faça ${adjustmentProposal.suggestedMinutesForFirstTask} min e encerre como parcial)`
+                              : ""}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                    <div className="rounded-lg border border-amber-500/20 bg-amber-500/5 p-3">
+                      <p className="text-xs font-bold text-ink">Propor para {formatReviewDate(adjustmentDate)}</p>
+                      {adjustmentProposal.rescheduledTasks.length > 0 ? (
+                        <ul className="mt-2 grid gap-1.5 text-xs text-muted">
+                          {adjustmentProposal.rescheduledTasks.map((task) => <li key={task.id}>{task.title} · {task.plannedMinutes} min</li>)}
+                        </ul>
+                      ) : (
+                        <p className="mt-2 text-xs text-muted">Nenhum estudo precisa mudar de data.</p>
+                      )}
+                    </div>
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-muted">
+                    A sugestão segue a ordem atual do plano; não estima pesos, dificuldade nem domínio. Se confirmar, cada reagendamento será salvo individualmente. Se houver falha, o app informa quantos já foram aplicados.
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" className={`${buttonPrimaryClass} text-xs`} onClick={() => void applyTimeAdjustment()} disabled={isBusy || isApplyingAdjustment}>
+                      {isApplyingAdjustment ? "Aplicando ajuste..." : "Confirmar ajuste"}
+                    </button>
+                    <button type="button" className={`${buttonSecondaryClass} text-xs`} onClick={() => setAdjustmentProposal(null)} disabled={isBusy}>Editar prévia</button>
+                    <button type="button" className={`${buttonQuietClass} text-xs`} onClick={() => { setAdjustmentProposal(null); setIsAdjustmentOpen(false); }} disabled={isBusy}>Cancelar</button>
+                  </div>
+                </div>
+              )}
+            </section>
+          )}
 
           <div className="mt-4 grid gap-3">
           {cycleSuggestion && activeTask && (
@@ -1230,7 +1480,7 @@ function TaskCard({
               Nova data
               <input type="date" value={newDate} onChange={(e) => setNewDate(e.target.value)} className={`${inputClass} w-auto px-2.5 py-1 text-xs`} />
             </label>
-            <button type="button" onClick={async () => { if (await onReschedule(newDate)) setIsEditingDate(false); }}
+            <button type="button" disabled={isBusy || !newDate} onClick={async () => { if (await onReschedule(newDate)) setIsEditingDate(false); }}
               className={`${buttonSecondaryClass} mt-4 px-3 py-1.5 text-xs`}>
               Salvar data
             </button>
@@ -1353,7 +1603,7 @@ function getElapsedSeconds(session: StudySessionSummary, now: number): number {
   if (session.status !== "active") return session.effectiveSeconds;
   const startedAt = session.activeStartedAt ?? session.startedAt;
   const normalized = startedAt.includes("T") ? startedAt : startedAt.replace(" ", "T");
-  const startTime = Date.parse(/[zZ]$/.test(normalized) ? normalized : `${normalized}Z`);
+  const startTime = Date.parse(/([zZ]|[+-]\d{2}:\d{2})$/.test(normalized) ? normalized : `${normalized}Z`);
   if (Number.isNaN(startTime)) return session.effectiveSeconds;
   return session.effectiveSeconds + Math.max(0, Math.floor((now - startTime) / 1000));
 }
