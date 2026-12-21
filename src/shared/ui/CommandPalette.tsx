@@ -28,9 +28,22 @@ type CommandPaletteProps = {
   onClose: () => void;
   onNavigate: (view: ViewId) => void;
   onToggleTheme: () => void;
+  onOpenNewTask?: () => void;
+  onOpenNewSubject?: () => void;
+  onOpenErrorNotebook?: () => void;
+  onOpenTour?: () => void;
 };
 
-export function CommandPalette({ isOpen, onClose, onNavigate, onToggleTheme }: CommandPaletteProps) {
+export function CommandPalette({
+  isOpen,
+  onClose,
+  onNavigate,
+  onToggleTheme,
+  onOpenNewTask,
+  onOpenNewSubject,
+  onOpenErrorNotebook,
+  onOpenTour,
+}: CommandPaletteProps) {
   const [search, setSearch] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -146,6 +159,62 @@ export function CommandPalette({ isOpen, onClose, onNavigate, onToggleTheme }: C
         onClose();
       },
     },
+    ...(onOpenNewTask
+      ? [
+          {
+            id: "action-new-task",
+            label: "Agendar novo estudo",
+            category: "Ação Rápida" as const,
+            icon: IconToday,
+            perform: () => {
+              onOpenNewTask();
+              onClose();
+            },
+          },
+        ]
+      : []),
+    ...(onOpenNewSubject
+      ? [
+          {
+            id: "action-new-subject",
+            label: "Adicionar disciplina ou assunto",
+            category: "Ação Rápida" as const,
+            icon: IconPlan,
+            perform: () => {
+              onOpenNewSubject();
+              onClose();
+            },
+          },
+        ]
+      : []),
+    ...(onOpenErrorNotebook
+      ? [
+          {
+            id: "action-error-notebook",
+            label: "Abrir Caderno de Erros",
+            category: "Ação Rápida" as const,
+            icon: IconPractice,
+            perform: () => {
+              onOpenErrorNotebook();
+              onClose();
+            },
+          },
+        ]
+      : []),
+    ...(onOpenTour
+      ? [
+          {
+            id: "action-tour",
+            label: "Abrir tutorial 'Como usar'",
+            category: "Ação Rápida" as const,
+            icon: IconSettings,
+            perform: () => {
+              onOpenTour();
+              onClose();
+            },
+          },
+        ]
+      : []),
     {
       id: "action-theme",
       label: "Alternar Tema Claro / Escuro",
@@ -202,6 +271,9 @@ export function CommandPalette({ isOpen, onClose, onNavigate, onToggleTheme }: C
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Busca rápida de comandos"
       className="fixed inset-0 z-50 flex items-start justify-center pt-20 px-4 bg-slate-950/70 backdrop-blur-md transition-opacity duration-150"
       onClick={onClose}
     >

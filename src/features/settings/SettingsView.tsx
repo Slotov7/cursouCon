@@ -48,7 +48,15 @@ export function SettingsView({ preferences, onSaved }: SettingsViewProps) {
     };
   }, []);
 
+  const hasUnsavedChanges =
+    draft.theme !== preferences.theme ||
+    draft.timezone !== preferences.timezone ||
+    draft.reducedMotion !== preferences.reducedMotion ||
+    draft.highContrast !== preferences.highContrast ||
+    draft.gamificationVisible !== preferences.gamificationVisible;
+
   const handleSave = async () => {
+    if (isSaving) return;
     setError(null);
     setMessage(null);
     setIsSaving(true);
@@ -64,6 +72,7 @@ export function SettingsView({ preferences, onSaved }: SettingsViewProps) {
   };
 
   const handleExportDiagnostic = async () => {
+    if (isExporting) return;
     setError(null);
     setMessage(null);
     setIsExporting(true);
@@ -186,8 +195,18 @@ export function SettingsView({ preferences, onSaved }: SettingsViewProps) {
           </label>
         </div>
 
-        <div className="mt-4 flex justify-end border-t border-line pt-3">
-          <button type="button" className={buttonPrimaryClass} onClick={() => void handleSave()} disabled={isSaving}>
+        <div className="mt-4 flex flex-wrap items-center justify-end gap-3 border-t border-line pt-3">
+          {hasUnsavedChanges && (
+            <span className="text-xs font-medium text-amber-600 dark:text-amber-300">
+              Você tem alterações não salvas
+            </span>
+          )}
+          <button
+            type="button"
+            className={buttonPrimaryClass}
+            onClick={() => void handleSave()}
+            disabled={isSaving || !hasUnsavedChanges}
+          >
             {isSaving ? "Salvando..." : "Salvar preferências"}
           </button>
         </div>

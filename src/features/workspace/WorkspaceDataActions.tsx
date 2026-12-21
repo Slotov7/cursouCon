@@ -58,6 +58,10 @@ export function WorkspaceDataActions({ workspace, onWorkspaceRestored }: Workspa
   const [backupDestinationPath, setBackupDestinationPath] = useState("");
   const [revisionDestinationPath, setRevisionDestinationPath] = useState("");
   const [syncDestinationEnabled, setSyncDestinationEnabled] = useState(false);
+  const [savedSyncConfig, setSavedSyncConfig] = useState<{ enabled: boolean; path: string }>({
+    enabled: false,
+    path: "",
+  });
   const [backupPath, setBackupPath] = useState("");
   const [backupRetention, setBackupRetention] = useState("");
   const [backupHistory, setBackupHistory] = useState<BackupSettings["history"]>([]);
@@ -224,6 +228,7 @@ export function WorkspaceDataActions({ workspace, onWorkspaceRestored }: Workspa
       });
       setSyncDestinationEnabled(settings.enabled);
       setRevisionDestinationPath(settings.destinationPath ?? "");
+      setSavedSyncConfig({ enabled: settings.enabled, path: settings.destinationPath ?? "" });
       setMessage(settings.enabled ? "O destino externo foi ativado." : "Publicações futuras foram desativadas.");
     } catch (operationError: unknown) {
       setError(getDesktopErrorMessage(operationError));
@@ -311,6 +316,9 @@ export function WorkspaceDataActions({ workspace, onWorkspaceRestored }: Workspa
     setMessage(null);
     setRevisionWorkspacePath(null);
     setAvailableRevisions([]);
+    setBackupPath("");
+    setBackupPreview(null);
+    setRestoreDestinationPath("");
     setIsOpen(true);
     setIsLoadingRecent(true);
     setIsLoadingSyncDestination(true);
@@ -325,10 +333,19 @@ export function WorkspaceDataActions({ workspace, onWorkspaceRestored }: Workspa
       const settings = await getSyncDestinationSettings();
       setSyncDestinationEnabled(settings.enabled);
       setRevisionDestinationPath(settings.destinationPath ?? "");
+      setSavedSyncConfig({ enabled: settings.enabled, path: settings.destinationPath ?? "" });
     } catch (operationError: unknown) {
       setError(getDesktopErrorMessage(operationError));
     } finally {
       setIsLoadingSyncDestination(false);
+    }
+    try {
+      const backupSettings = await getBackupSettings();
+      setBackupDestinationPath(backupSettings.destinationParentPath);
+      setBackupRetention(backupSettings.keepLast?.toString() ?? "");
+      setBackupHistory(backupSettings.history);
+    } catch (operationError: unknown) {
+      setError(getDesktopErrorMessage(operationError));
     }
   };
 
@@ -346,13 +363,14 @@ export function WorkspaceDataActions({ workspace, onWorkspaceRestored }: Workspa
     } catch (operationError: unknown) {
       const openError = getDesktopErrorMessage(operationError);
       setError(openError);
-      setRevisionWorkspacePath(recentWorkspace.path);
       setAvailableRevisions([]);
       setIsLoadingRevisions(true);
       try {
-        setAvailableRevisions(await getWorkspaceRevisions(recentWorkspace.path));
-      } catch (revisionError: unknown) {
-        setError(`${openError} ${getDesktopErrorMessage(revisionError)}`);
+        const revisions = await getWorkspaceRevisions(recentWorkspace.path);
+        setAvailableRevisions(revisions);
+        setRevisionWorkspacePath(revisions.length > 0 ? recentWorkspace.path : null);
+      } catch {
+        setRevisionWorkspacePath(null);
       } finally {
         setIsLoadingRevisions(false);
       }
@@ -430,6 +448,17 @@ export function WorkspaceDataActions({ workspace, onWorkspaceRestored }: Workspa
             </div>
 
             <div className="mt-5 grid gap-5">
+              {error ? (
+                <p className="rounded-xl border border-danger-line bg-danger-soft px-4 py-3 text-sm leading-relaxed text-danger" role="alert">
+                  {error}
+                </p>
+              ) : null}
+              {message ? (
+                <p className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm leading-relaxed text-emerald-700 dark:text-emerald-300" role="status">
+                  {message}
+                </p>
+              ) : null}
+
               {(isLoadingRecent || recentWorkspaces.length > 0) && <section className="grid gap-3 rounded-xl border border-line bg-paper/60 p-4" aria-labelledby="recent-workspaces-title">
                 <div>
                   <h3 id="recent-workspaces-title" className="font-heading font-bold text-ink">Espaços recentes</h3>
@@ -591,10 +620,23 @@ export function WorkspaceDataActions({ workspace, onWorkspaceRestored }: Workspa
                   type="button"
                   className={`${buttonPrimaryClass} justify-self-start`}
                   onClick={handlePublishRevision}
-                  disabled={isBusy || !syncDestinationEnabled || !revisionDestinationPath || isLoadingSyncDestination}
+                  disabled={
+                    isBusy ||
+                    !savedSyncConfig.enabled ||
+                    !savedSyncConfig.path ||
+                    savedSyncConfig.enabled !== syncDestinationEnabled ||
+                    savedSyncConfig.path !== revisionDestinationPath ||
+                    isLoadingSyncDestination
+                  }
                 >
                   {pendingAction === "publishingRevision" ? "Copiando espaço portátil..." : "Publicar revisão"}
                 </button>
+                {(savedSyncConfig.enabled !== syncDestinationEnabled ||
+                  savedSyncConfig.path !== revisionDestinationPath) && (
+                  <p className="text-[11px] text-amber-700 dark:text-amber-300">
+                    Salve a configuração acima antes de publicar neste destino.
+                  </p>
+                )}
               </section>
                 </div>
               </details>
@@ -617,7 +659,7 @@ export function WorkspaceDataActions({ workspace, onWorkspaceRestored }: Workspa
                 </label>
                 <label className={fieldClass}>
                   Manter últimos backups (opcional)
-                  <input className={inputClass} type="number" min="1" max="100" placeholder="Vazio: não apagar backups" value={backupRetention} onChange={(event) => setBackupRetention(event.target.value)} />
+                  <input className={inputClass} type="number" min="1" max="100" placeholder="Vazio: não apagar backups" value={backupRetention} onChange={(event) => setBackupRetention(event.target.value)} disabled={isBusy} />
                   <span className="text-[11px] font-normal text-muted">Em branco, nada é apagado. Com um número, somente backups válidos deste espaço e desta pasta podem ser removidos após criar o novo.</span>
                 </label>
                 <button
@@ -712,17 +754,6 @@ export function WorkspaceDataActions({ workspace, onWorkspaceRestored }: Workspa
                   {pendingAction === "restoringBackup" ? "Validando e restaurando..." : "Restaurar em novo espaço"}
                 </button>
               </section>
-
-              {error ? (
-                <p className="rounded-xl border border-danger-line bg-danger-soft px-4 py-3 text-sm leading-relaxed text-danger" role="alert">
-                  {error}
-                </p>
-              ) : null}
-              {message ? (
-                <p className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm leading-relaxed text-emerald-700 dark:text-emerald-300" role="status">
-                  {message}
-                </p>
-              ) : null}
             </div>
           </section>
         </div>

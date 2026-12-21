@@ -108,16 +108,18 @@ export function WorkspaceSetup({ initialError, theme, onToggleTheme, onWorkspace
     } catch (operationError: unknown) {
       const openError = getDesktopErrorMessage(operationError);
       setError(openError);
-      setRevisionRecoveryVisible(true);
       setAvailableRevisions([]);
       setIsLoadingRevisions(true);
       try {
-        setAvailableRevisions(await getWorkspaceRevisions(workspacePath));
-      } catch (revisionError: unknown) {
-        setError(`${openError} ${getDesktopErrorMessage(revisionError)}`);
+        const revisions = await getWorkspaceRevisions(workspacePath);
+        setAvailableRevisions(revisions);
+        setRevisionRecoveryVisible(revisions.length > 0);
+      } catch {
+        setRevisionRecoveryVisible(false);
       } finally {
         setIsLoadingRevisions(false);
       }
+    } finally {
       setPendingAction("idle");
     }
   };

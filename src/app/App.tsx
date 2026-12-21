@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactElement } from "react";
 import {
   getAppPreferences,
   getActiveWorkspace,
@@ -11,19 +11,26 @@ import {
 import type { AppPreferences, DailyPlan, StudyPlan, WorkspaceSummary } from "../shared/desktop/contracts";
 import { useThemePreference } from "../shared/ui/theme";
 import { dateKeyForTimezone } from "../shared/date";
-import { PlanView } from "../features/plan/PlanView";
-import { MaterialsView } from "../features/materials/MaterialsView";
-import { ProgressView } from "../features/progress/ProgressView";
 import { TodayView } from "../features/today/TodayView";
-import { PracticeView } from "../features/practice/PracticeView";
-import { SimulationsView } from "../features/simulations/SimulationsView";
-import { DiscursiveView } from "../features/discursive/DiscursiveView";
-import { ExploreView } from "../features/explore/ExploreView";
 import { WorkspaceSetup } from "../features/workspace/WorkspaceSetup";
 import { WorkspaceDataActions } from "../features/workspace/WorkspaceDataActions";
-import { SettingsView } from "../features/settings/SettingsView";
-import { FlashcardsView } from "../features/flashcards/FlashcardsView";
 import { CommandPalette } from "../shared/ui/CommandPalette";
+
+const PlanView = lazy(() => import("../features/plan/PlanView").then((m) => ({ default: m.PlanView })));
+const MaterialsView = lazy(() => import("../features/materials/MaterialsView").then((m) => ({ default: m.MaterialsView })));
+const ProgressView = lazy(() => import("../features/progress/ProgressView").then((m) => ({ default: m.ProgressView })));
+const PracticeView = lazy(() => import("../features/practice/PracticeView").then((m) => ({ default: m.PracticeView })));
+const SimulationsView = lazy(() => import("../features/simulations/SimulationsView").then((m) => ({ default: m.SimulationsView })));
+const DiscursiveView = lazy(() => import("../features/discursive/DiscursiveView").then((m) => ({ default: m.DiscursiveView })));
+const ExploreView = lazy(() => import("../features/explore/ExploreView").then((m) => ({ default: m.ExploreView })));
+const SettingsView = lazy(() => import("../features/settings/SettingsView").then((m) => ({ default: m.SettingsView })));
+const FlashcardsView = lazy(() => import("../features/flashcards/FlashcardsView").then((m) => ({ default: m.FlashcardsView })));
+import { OnboardingTour } from "../shared/ui/OnboardingTour";
+import {
+  hasSeenOnboardingTour,
+  initialStepIndexForView,
+  markOnboardingTourSeen,
+} from "../shared/ui/onboardingSteps";
 
 import {
   BrandLockup,
@@ -82,6 +89,7 @@ export function App() {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [appPreferences, setAppPreferences] = useState<AppPreferences>(DEFAULT_APP_PREFERENCES);
+  const [preferencesLoaded, setPreferencesLoaded] = useState(false);
   const [preferencesError, setPreferencesError] = useState<string | null>(null);
   const themeSaveInFlight = useRef(false);
 
@@ -93,11 +101,14 @@ export function App() {
       })
       .catch((operationError: unknown) => {
         setPreferencesError(getDesktopErrorMessage(operationError));
+      })
+      .finally(() => {
+        setPreferencesLoaded(true);
       });
   }, [setTheme]);
 
   const handleToggleTheme = () => {
-    if (themeSaveInFlight.current) return;
+    if (!preferencesLoaded || themeSaveInFlight.current) return;
     themeSaveInFlight.current = true;
     setPreferencesError(null);
     void saveAppPreferences({
@@ -166,6 +177,7 @@ export function App() {
 
   return (
     <AppShell
+      key={workspace.workspaceId}
       activeView={activeView}
       workspace={workspace}
       theme={theme}
@@ -227,12 +239,33 @@ function AppShell({
   const [refreshVersion, setRefreshVersion] = useState(0);
 
   const [isPaletteOpen, setIsPaletteOpen] = useState(false);
+  const [isTourOpen, setIsTourOpen] = useState(() => !hasSeenOnboardingTour(workspace.workspaceId, window.localStorage));
+  const [tourStartStep, setTourStartStep] = useState(0);
   const [isMoreNavigationOpen, setIsMoreNavigationOpen] = useState(false);
   const [planEntryAction, setPlanEntryAction] = useState<PlanEntryAction | null>(null);
+  const [openErrorNotebook, setOpenErrorNotebook] = useState(false);
+  const [practiceSubjectId, setPracticeSubjectId] = useState("");
+
+  useEffect(() => {
+    if (activeView === "practice") {
+      setOpenErrorNotebook(false);
+      setPracticeSubjectId("");
+    }
+  }, [activeView]);
 
   const openPlan = (step?: PlanEntryAction) => {
     setPlanEntryAction(step ?? null);
     onNavigate("plan");
+  };
+
+  const closeTour = () => {
+    markOnboardingTourSeen(workspace.workspaceId, window.localStorage);
+    setIsTourOpen(false);
+  };
+
+  const openContextualTour = () => {
+    setTourStartStep(initialStepIndexForView(activeView));
+    setIsTourOpen(true);
   };
 
   useEffect(() => {
@@ -278,19 +311,22 @@ function AppShell({
     const activeSession = dailyPlan?.activeSession;
     if (!activeSession || activeSession.status !== "active") return;
 
+    let cancelled = false;
     let heartbeatInFlight = false;
     let interruptionDetected = false;
     const sendHeartbeat = async () => {
-      if (heartbeatInFlight || interruptionDetected || document.visibilityState !== "visible") return;
+      if (cancelled || heartbeatInFlight || interruptionDetected || document.visibilityState !== "visible") return;
       heartbeatInFlight = true;
       try {
         const updatedSession = await heartbeatStudySession({ sessionId: activeSession.id });
-        if (updatedSession.status === "interrupted") {
+        if (!cancelled && updatedSession.status === "interrupted") {
           interruptionDetected = true;
           setRefreshVersion((currentVersion) => currentVersion + 1);
         }
       } catch (operationError: unknown) {
-        setStudyDataError(getDesktopErrorMessage(operationError));
+        if (!cancelled) {
+          setStudyDataError(getDesktopErrorMessage(operationError));
+        }
       } finally {
         heartbeatInFlight = false;
       }
@@ -303,6 +339,7 @@ function AppShell({
     document.addEventListener("visibilitychange", handleVisibilityChange);
     window.addEventListener("focus", handleVisibilityChange);
     return () => {
+      cancelled = true;
       window.clearInterval(intervalId);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       window.removeEventListener("focus", handleVisibilityChange);
@@ -326,6 +363,13 @@ function AppShell({
         onClose={() => setIsPaletteOpen(false)}
         onNavigate={onNavigate}
         onToggleTheme={onToggleTheme}
+        onOpenNewTask={() => openPlan("task")}
+        onOpenNewSubject={() => openPlan("subject")}
+        onOpenErrorNotebook={() => {
+          setOpenErrorNotebook(true);
+          onNavigate("practice");
+        }}
+        onOpenTour={openContextualTour}
       />
 
       {/* Sidebar Navigation - Fixed Desktop Shell */}
@@ -359,6 +403,7 @@ function AppShell({
               return (
                 <button
                   key={item.id}
+                  data-tour={`nav-${item.id}`}
                   type="button"
                   onClick={() => onNavigate(item.id)}
                   aria-current={isActive ? "page" : undefined}
@@ -399,6 +444,7 @@ function AppShell({
               return (
                 <button
                   key={item.id}
+                  data-tour={`nav-${item.id}`}
                   type="button"
                   onClick={() => onNavigate(item.id)}
                   aria-current={isActive ? "page" : undefined}
@@ -462,10 +508,22 @@ function AppShell({
               </button>
             )}
 
-            <WorkspaceDataActions
-              workspace={workspace}
-              onWorkspaceRestored={onWorkspaceRestored}
-            />
+            <div data-tour="header-data-actions">
+              <WorkspaceDataActions
+                workspace={workspace}
+                onWorkspaceRestored={onWorkspaceRestored}
+              />
+            </div>
+
+            <button
+              type="button"
+              onClick={openContextualTour}
+              className="flex items-center gap-1.5 rounded-xl border border-line bg-paper/80 px-3 py-1.5 text-xs font-semibold text-muted hover:border-blue-500/40 hover:bg-card hover:text-ink transition-all cursor-pointer"
+              title="Abrir guia rápido de uso do CursouCon"
+            >
+              <span aria-hidden="true">?</span>
+              <span className="hidden sm:inline">Como usar</span>
+            </button>
 
             <button
               type="button"
@@ -491,6 +549,7 @@ function AppShell({
             return (
               <button
                 key={item.id}
+                data-tour={`nav-${item.id}`}
                 type="button"
                 onClick={() => onNavigate(item.id)}
                 className={`flex flex-col items-center gap-1 p-2 text-[11px] font-semibold transition-all ${
@@ -530,6 +589,13 @@ function AppShell({
               Não foi possível carregar ou salvar as preferências: {preferencesError}
             </p>
           )}
+          <Suspense
+            fallback={
+              <div className="rounded-2xl border border-line bg-card p-8 text-center text-sm text-muted" aria-live="polite">
+                Carregando tela...
+              </div>
+            }
+          >
           {activeView === "today" ? (
             <TodayView
               isLoading={isStudyDataLoading}
@@ -538,6 +604,9 @@ function AppShell({
               error={studyDataError}
               onOpenPlan={openPlan}
               onDataChanged={refreshStudyData}
+              onOpenCards={() => onNavigate("flashcards")}
+              onOpenQuestions={() => { setOpenErrorNotebook(true); onNavigate("practice"); }}
+              onOpenSubjectQuestions={(subjectId) => { setPracticeSubjectId(subjectId); onNavigate("practice"); }}
               timezone={appPreferences.timezone}
             />
           ) : activeView === "plan" ? (
@@ -556,7 +625,7 @@ function AppShell({
           ) : activeView === "materials" ? (
             <MaterialsView plan={studyPlan} refreshKey={refreshVersion} />
           ) : activeView === "practice" ? (
-            <PracticeView plan={studyPlan} refreshKey={refreshVersion} />
+            <PracticeView plan={studyPlan} refreshKey={refreshVersion} timezone={appPreferences.timezone} openErrorNotebook={openErrorNotebook} initialSubjectId={practiceSubjectId} />
           ) : activeView === "flashcards" ? (
             <FlashcardsView key={workspace.workspaceId} plan={studyPlan} timezone={appPreferences.timezone} />
           ) : activeView === "discursive" ? (
@@ -583,11 +652,21 @@ function AppShell({
               error={studyDataError}
               onOpenPlan={openPlan}
               onDataChanged={refreshStudyData}
+              onOpenCards={() => onNavigate("flashcards")}
+              onOpenQuestions={() => { setOpenErrorNotebook(true); onNavigate("practice"); }}
+              onOpenSubjectQuestions={(subjectId) => { setPracticeSubjectId(subjectId); onNavigate("practice"); }}
               timezone={appPreferences.timezone}
             />
           )}
+          </Suspense>
         </main>
       </div>
+      <OnboardingTour
+        isOpen={isTourOpen}
+        initialStepIndex={tourStartStep}
+        onClose={closeTour}
+        onNavigate={(view) => onNavigate(view)}
+      />
     </div>
   );
 }
