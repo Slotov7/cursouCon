@@ -82,6 +82,14 @@ impl MaterialStore for LocalWorkspaceStore {
                 params![material_id],
             )
             .map_err(|error| map_database_error("remover notas exclusivas do material", error))?;
+        transaction
+            .execute(
+                "UPDATE preparations
+                 SET reference_material_id = NULL, reference_document_status = 'reference'
+                 WHERE reference_material_id = ?1",
+                params![material_id],
+            )
+            .map_err(|error| map_database_error("desvincular edital de preparação", error))?;
         let deleted = transaction
             .execute(
                 "DELETE FROM materials WHERE id = ?1",
@@ -99,20 +107,31 @@ impl MaterialStore for LocalWorkspaceStore {
 
         if source_url.is_none() {
             let connection = self.active_database()?;
-            let remaining_references: i64 = connection
+            let remaining_material_references: i64 = connection
                 .query_row(
                     "SELECT COUNT(*) FROM materials WHERE content_hash = ?1 AND source_url IS NULL",
                     params![content_hash.as_str()],
                     |row| row.get(0),
                 )
                 .map_err(|error| map_database_error("verificar cópias restantes do material", error))?;
-            if remaining_references == 0 {
-                let blob_path = workspace.path.join("blobs").join(content_hash);
-                if let Err(error) = fs::remove_file(blob_path) {
-                    if error.kind() != std::io::ErrorKind::NotFound {
-                        return Err(map_io_error("apagar a cópia do material", error));
-                    }
-                }
+            let remaining_question_references: i64 = connection
+                .query_row(
+                    "SELECT COUNT(*) FROM question_attachments WHERE sha256 = ?1",
+                    params![content_hash.as_str()],
+                    |row| row.get(0),
+                )
+                .map_err(|error| map_database_error("verificar anexos de questões", error))?;
+            let valid_hash = content_hash.len() == 64
+                && content_hash.bytes().all(|byte| byte.is_ascii_hexdigit());
+            if valid_hash
+                && remaining_material_references == 0
+                && remaining_question_references == 0
+                && !blob_referenced_by_revisions(&workspace.path, &content_hash)
+            {
+                let blob_path = workspace.path.join("blobs").join(&content_hash);
+                // O commit já foi confirmado no SQLite; falha transitória (ex.: arquivo
+                // aberto em leitor externo no Windows) não deve reportar falha da exclusão.
+                let _ = fs::remove_file(blob_path);
             }
         }
 
@@ -495,6 +514,27 @@ fn prepare_blob_from_reader<R: Read>(
         target_path,
         created_new_blob,
     })
+}
+
+fn blob_referenced_by_revisions(workspace_path: &Path, content_hash: &str) -> bool {
+    let revisions_directory = workspace_path.join("revisions");
+    let Ok(entries) = fs::read_dir(revisions_directory) else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let manifest_path = entry.path().join("revision.json");
+        if !manifest_path.is_file() {
+            continue;
+        }
+        let Ok(contents) = fs::read_to_string(manifest_path) else {
+            // Na dúvida, preserve o blob para não corromper uma revisão existente.
+            return true;
+        };
+        if contents.contains(content_hash) {
+            return true;
+        }
+    }
+    false
 }
 
 fn register_material(

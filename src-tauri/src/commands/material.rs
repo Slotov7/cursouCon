@@ -77,17 +77,21 @@ pub fn delete_material(
 }
 
 #[tauri::command]
-pub fn import_material(
+pub async fn import_material(
     app: AppHandle,
     request: ImportMaterialRequest,
 ) -> Result<MaterialSummary, CommandError> {
     let store = local_workspace_store(&app)?;
-    MaterialService::new(store)
-        .import(ImportMaterialInput {
-            source_path: request.source_path,
-            subject_id: request.subject_id,
-        })
-        .map_err(CommandError::from)
+    tauri::async_runtime::spawn_blocking(move || {
+        MaterialService::new(store)
+            .import(ImportMaterialInput {
+                source_path: request.source_path,
+                subject_id: request.subject_id,
+            })
+            .map_err(CommandError::from)
+    })
+    .await
+    .map_err(|error| CommandError::new("material_task_error", format!("Falha interna ao importar material: {error}")))?
 }
 
 #[tauri::command]

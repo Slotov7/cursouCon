@@ -325,6 +325,19 @@ pub struct StudyProgressSummary {
     pub effective_seconds: i64,
     pub streak: StudyStreakSummary,
     pub recent_sessions: Vec<StudyHistoryEntry>,
+    pub last_seven_days: StudyWeeklySummary,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StudyWeeklySummary {
+    pub start_date: String,
+    pub end_date: String,
+    pub completed_sessions: i64,
+    pub effective_seconds: i64,
+    pub first_attempt_graded: i64,
+    pub first_attempt_correct: i64,
+    pub completed_reviews: i64,
 }
 
 #[derive(Debug, Clone, Serialize)]

@@ -135,6 +135,19 @@ pub struct QuestionPerformanceSummary {
     pub external_batches: i64,
     pub external_answered: i64,
     pub external_correct: i64,
+    pub subjects: Vec<SubjectQuestionPerformance>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubjectQuestionPerformance {
+    pub subject_id: String,
+    pub subject_name: String,
+    pub first_attempt_graded: i64,
+    pub first_attempt_correct: i64,
+    pub first_correct_uncertain: i64,
+    pub repeat_graded: i64,
+    pub repeat_correct: i64,
 }
 
 pub fn normalize_external_question_batch_input(

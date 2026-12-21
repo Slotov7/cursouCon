@@ -110,7 +110,7 @@ fn source_client() -> Result<Client, WorkspaceError> {
 }
 
 async fn read_response_bytes(
-    response: Response,
+    mut response: Response,
     maximum_bytes: u64,
     operation: &str,
 ) -> Result<Vec<u8>, WorkspaceError> {
@@ -122,16 +122,20 @@ async fn read_response_bytes(
             "a resposta da fonte excede o limite permitido".to_string(),
         ));
     }
-    let bytes = response
-        .bytes()
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
         .await
-        .map_err(|error| WorkspaceError::Network(format!("{operation}: {error}")))?;
-    if bytes.len() as u64 > maximum_bytes {
-        return Err(WorkspaceError::Network(
-            "a resposta da fonte excede o limite permitido".to_string(),
-        ));
+        .map_err(|error| WorkspaceError::Network(format!("{operation}: {error}")))?
+    {
+        if (bytes.len() as u64).saturating_add(chunk.len() as u64) > maximum_bytes {
+            return Err(WorkspaceError::Network(
+                "a resposta da fonte excede o limite permitido".to_string(),
+            ));
+        }
+        bytes.extend_from_slice(&chunk);
     }
-    Ok(bytes.to_vec())
+    Ok(bytes)
 }
 
 pub fn parse_ache_concursos_html(html: &str) -> Result<Vec<OnlineContestInput>, WorkspaceError> {

@@ -35,26 +35,37 @@ pub async fn refresh_online_contests(
     app: AppHandle,
 ) -> Result<OnlineContestRefreshResult, CommandError> {
     let store = local_workspace_store(&app)?;
-    let service = OnlineContestService::new(store);
     let fetched = match fetch_ache_concursos().await {
         Ok(fetched) => fetched,
         Err(error) => {
             let message = error.to_string();
-            let _ = service.record_failure(
-                ACHE_CONCURSOS_SOURCE_NAME,
-                ACHE_CONCURSOS_SOURCE_URL,
-                &message,
-            );
+            let _ = tauri::async_runtime::spawn_blocking(move || {
+                OnlineContestService::new(store).record_failure(
+                    ACHE_CONCURSOS_SOURCE_NAME,
+                    ACHE_CONCURSOS_SOURCE_URL,
+                    &message,
+                )
+            })
+            .await;
             return Err(CommandError::from(error));
         }
     };
-    service
-        .refresh(
-            ACHE_CONCURSOS_SOURCE_NAME,
-            ACHE_CONCURSOS_SOURCE_URL,
-            fetched,
+    tauri::async_runtime::spawn_blocking(move || {
+        OnlineContestService::new(store)
+            .refresh(
+                ACHE_CONCURSOS_SOURCE_NAME,
+                ACHE_CONCURSOS_SOURCE_URL,
+                fetched,
+            )
+            .map_err(CommandError::from)
+    })
+    .await
+    .map_err(|error| {
+        CommandError::new(
+            "online_contest_task_error",
+            format!("Falha interna ao salvar busca online: {error}"),
         )
-        .map_err(CommandError::from)
+    })?
 }
 
 #[tauri::command]
@@ -73,15 +84,35 @@ pub async fn save_online_contest_notice(
     app: AppHandle,
     request: SaveOnlineContestNoticeRequest,
 ) -> Result<OnlineContestSnapshot, CommandError> {
-    let store = local_workspace_store(&app)?;
-    let service = OnlineContestService::new(store);
-    let source_url = service
-        .source_url(&request.opportunity_id)
-        .map_err(CommandError::from)?;
+    let store_for_url = local_workspace_store(&app)?;
+    let opportunity_id_for_url = request.opportunity_id.clone();
+    let source_url = tauri::async_runtime::spawn_blocking(move || {
+        OnlineContestService::new(store_for_url)
+            .source_url(&opportunity_id_for_url)
+            .map_err(CommandError::from)
+    })
+    .await
+    .map_err(|error| {
+        CommandError::new(
+            "online_contest_task_error",
+            format!("Falha interna ao ler URL do concurso: {error}"),
+        )
+    })??;
     let notice = fetch_ache_notice(&source_url)
         .await
         .map_err(CommandError::from)?;
-    service
-        .save_notice(request.opportunity_id, notice)
-        .map_err(CommandError::from)
+    let store_for_save = local_workspace_store(&app)?;
+    let opportunity_id = request.opportunity_id;
+    tauri::async_runtime::spawn_blocking(move || {
+        OnlineContestService::new(store_for_save)
+            .save_notice(opportunity_id, notice)
+            .map_err(CommandError::from)
+    })
+    .await
+    .map_err(|error| {
+        CommandError::new(
+            "online_contest_task_error",
+            format!("Falha interna ao salvar edital baixado: {error}"),
+        )
+    })?
 }

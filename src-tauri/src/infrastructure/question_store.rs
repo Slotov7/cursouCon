@@ -241,6 +241,38 @@ impl QuestionStore for LocalWorkspaceStore {
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .map_err(|error| map_database_error("calcular desempenho externo", error))?;
+        let mut statement = connection.prepare(
+            "WITH ranked AS (
+                 SELECT a.question_id, a.result, a.confidence,
+                        ROW_NUMBER() OVER (PARTITION BY a.question_id ORDER BY a.answered_at, a.rowid) AS ordinal
+                 FROM question_attempts a JOIN questions q ON q.id = a.question_id
+                 WHERE q.status <> 'annulled' AND date(a.answered_at) <= ?1
+             )
+             SELECT s.id, s.name,
+                    SUM(CASE WHEN r.ordinal = 1 AND r.result IN ('correct', 'incorrect') THEN 1 ELSE 0 END),
+                    SUM(CASE WHEN r.ordinal = 1 AND r.result = 'correct' THEN 1 ELSE 0 END),
+                    SUM(CASE WHEN r.ordinal = 1 AND r.result = 'correct' AND r.confidence IN ('doubt', 'guess') THEN 1 ELSE 0 END),
+                    SUM(CASE WHEN r.ordinal > 1 AND r.result IN ('correct', 'incorrect') THEN 1 ELSE 0 END),
+                    SUM(CASE WHEN r.ordinal > 1 AND r.result = 'correct' THEN 1 ELSE 0 END)
+             FROM ranked r JOIN question_subjects qs ON qs.question_id = r.question_id
+             JOIN subjects s ON s.id = qs.subject_id
+             GROUP BY s.id, s.name ORDER BY s.name COLLATE NOCASE, s.id"
+        ).map_err(|error| map_database_error("preparar desempenho por assunto", error))?;
+        let subjects = statement
+            .query_map(params![as_of_date], |row| {
+                Ok(crate::domain::question::SubjectQuestionPerformance {
+                    subject_id: row.get(0)?,
+                    subject_name: row.get(1)?,
+                    first_attempt_graded: row.get(2)?,
+                    first_attempt_correct: row.get(3)?,
+                    first_correct_uncertain: row.get(4)?,
+                    repeat_graded: row.get(5)?,
+                    repeat_correct: row.get(6)?,
+                })
+            })
+            .map_err(|error| map_database_error("consultar desempenho por assunto", error))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| map_database_error("ler desempenho por assunto", error))?;
         Ok(QuestionPerformanceSummary {
             as_of_date: as_of_date.to_string(),
             first_attempt_graded,
@@ -250,6 +282,7 @@ impl QuestionStore for LocalWorkspaceStore {
             external_batches,
             external_answered,
             external_correct,
+            subjects,
         })
     }
 
@@ -944,24 +977,53 @@ impl QuestionStore for LocalWorkspaceStore {
         let workspace = self
             .active_workspace()?
             .ok_or(WorkspaceError::NoActiveWorkspace)?;
-        publish_import_attachments(&workspace.path, &candidates)?;
-        let transaction = connection
-            .transaction()
-            .map_err(|error| map_database_error("iniciar importação de questões", error))?;
-        for candidate in &candidates {
-            let question_id = insert_question(&transaction, &candidate.input)?;
-            insert_question_attachments(&transaction, &question_id, &candidate.attachments)?;
-        }
-        transaction
-            .commit()
-            .map_err(|error| map_database_error("confirmar importação de questões", error))?;
+        let written_blobs = publish_import_attachments(&workspace.path, &candidates)?;
+        let commit_result: Result<(usize, i64), WorkspaceError> = (|| {
+            let transaction = connection
+                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                .map_err(|error| map_database_error("iniciar importação de questões", error))?;
+            let mut imported_count = 0usize;
+            let mut tx_skipped_duplicates = 0i64;
+            for candidate in &candidates {
+                let content_hash = question_content_hash(&candidate.input)
+                    .map_err(WorkspaceError::Serialization)?;
+                let already_exists: Option<i64> = transaction
+                    .query_row(
+                        "SELECT 1 FROM questions WHERE content_hash = ?1 LIMIT 1",
+                        params![content_hash.as_str()],
+                        |row| row.get(0),
+                    )
+                    .optional()
+                    .map_err(|error| map_database_error("verificar questão duplicada", error))?;
+                if already_exists.is_some() {
+                    tx_skipped_duplicates += 1;
+                    continue;
+                }
+                let question_id = insert_question(&transaction, &candidate.input)?;
+                insert_question_attachments(&transaction, &question_id, &candidate.attachments)?;
+                imported_count += 1;
+            }
+            transaction
+                .commit()
+                .map_err(|error| map_database_error("confirmar importação de questões", error))?;
+            Ok((imported_count, tx_skipped_duplicates))
+        })();
+        let (imported_count, tx_skipped_duplicates) = match commit_result {
+            Ok(counts) => counts,
+            Err(error) => {
+                for blob_path in written_blobs {
+                    let _ = fs::remove_file(blob_path);
+                }
+                return Err(error);
+            }
+        };
 
         Ok(QuestionImportResult {
-            imported: i64::try_from(candidates.len()).map_err(|_| {
+            imported: i64::try_from(imported_count).map_err(|_| {
                 WorkspaceError::InvalidInput("O lote de questões é grande demais.".to_string())
             })?,
             skipped_invalid,
-            skipped_duplicates,
+            skipped_duplicates: skipped_duplicates + tx_skipped_duplicates,
         })
     }
 
@@ -1377,10 +1439,11 @@ fn resolve_attachment_path(source_path: &Path, relative_path: &str) -> Result<Pa
 fn publish_import_attachments(
     workspace_path: &Path,
     candidates: &[ImportCandidate],
-) -> Result<(), WorkspaceError> {
+) -> Result<Vec<PathBuf>, WorkspaceError> {
     let blobs_directory = workspace_path.join("blobs");
     fs::create_dir_all(&blobs_directory)
         .map_err(|error| map_io_error("preparar anexos importados", error))?;
+    let mut written_blobs = Vec::new();
     for candidate in candidates {
         for attachment in &candidate.attachments {
             let target = blobs_directory.join(&attachment.reference.sha256);
@@ -1389,16 +1452,25 @@ fn publish_import_attachments(
                     .map_err(|error| map_io_error("validar anexo existente", error))?;
                 let existing_hash = format!("{:x}", Sha256::digest(&existing));
                 if existing_hash != attachment.reference.sha256 {
+                    for blob in written_blobs {
+                        let _ = fs::remove_file(blob);
+                    }
                     return Err(WorkspaceError::Io(
                         "o blob existente não corresponde ao SHA-256 do anexo".to_string(),
                     ));
                 }
                 continue;
             }
-            write_export_file(&target, &attachment.bytes)?;
+            if let Err(error) = write_export_file(&target, &attachment.bytes) {
+                for blob in written_blobs {
+                    let _ = fs::remove_file(blob);
+                }
+                return Err(error);
+            }
+            written_blobs.push(target);
         }
     }
-    Ok(())
+    Ok(written_blobs)
 }
 
 fn insert_question_attachments(
@@ -2027,6 +2099,12 @@ mod tests {
                     params![id, status],
                 )
                 .expect("a questão sintética deve ser criada");
+            connection
+                .execute(
+                    "INSERT INTO question_subjects (question_id, subject_id) VALUES (?1, ?2)",
+                    params![id, subject.id],
+                )
+                .expect("o assunto deve ser vinculado");
         }
         for (question_id, selected, result, answered_at) in [
             (&question_id, "A", "correct", "2032-01-09 12:00:00"),
@@ -2042,6 +2120,10 @@ mod tests {
                 )
                 .expect("a tentativa sintética deve ser criada");
         }
+        connection.execute(
+            "UPDATE question_attempts SET confidence = 'guess' WHERE question_id = ?1 AND result = 'correct'",
+            params![question_id],
+        ).expect("a confiança deve ser registrada");
         drop(connection);
         let batch = store
             .create_external_question_batch(&CreateExternalQuestionBatchInput {
@@ -2077,6 +2159,12 @@ mod tests {
         assert_eq!(performance.external_batches, 1);
         assert_eq!(performance.external_answered, 20);
         assert_eq!(performance.external_correct, 12);
+        assert_eq!(performance.subjects.len(), 1);
+        assert_eq!(performance.subjects[0].first_attempt_graded, 1);
+        assert_eq!(performance.subjects[0].first_attempt_correct, 1);
+        assert_eq!(performance.subjects[0].first_correct_uncertain, 1);
+        assert_eq!(performance.subjects[0].repeat_graded, 1);
+        assert_eq!(performance.subjects[0].repeat_correct, 0);
         assert_eq!(earlier.external_batches, 0);
         assert_eq!(batches.len(), 1);
         assert_eq!(xp_count, 0);

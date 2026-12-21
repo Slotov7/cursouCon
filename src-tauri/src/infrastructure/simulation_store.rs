@@ -184,7 +184,7 @@ impl SimulationStore for LocalWorkspaceStore {
             .map_err(|error| map_database_error("iniciar simulado", error))?;
         let state = load_simulation_state(&transaction, simulation_id)?;
         match state.status {
-            SimulationStatus::Draft | SimulationStatus::Paused => {
+            SimulationStatus::Draft => {
                 transaction
                     .execute(
                         "UPDATE simulations
@@ -200,6 +200,25 @@ impl SimulationStore for LocalWorkspaceStore {
                         params![simulation_id],
                     )
                     .map_err(|error| map_database_error("começar relógio do simulado", error))?;
+            }
+            SimulationStatus::Paused => {
+                transaction
+                    .execute(
+                        "UPDATE simulations
+                         SET status = 'in_progress',
+                             ends_at = CASE
+                                 WHEN time_limit_seconds IS NULL THEN NULL
+                                 WHEN ends_at IS NULL THEN datetime('now', '+' || time_limit_seconds || ' seconds')
+                                 ELSE datetime(
+                                     ends_at,
+                                     '+' || MAX(0, CAST(strftime('%s', 'now') - strftime('%s', updated_at) AS INTEGER)) || ' seconds'
+                                 )
+                             END,
+                             updated_at = CURRENT_TIMESTAMP
+                         WHERE id = ?1",
+                        params![simulation_id],
+                    )
+                    .map_err(|error| map_database_error("retomar relógio do simulado", error))?;
             }
             SimulationStatus::InProgress | SimulationStatus::Completed => {}
         }
@@ -512,11 +531,17 @@ fn load_candidates(
             "SELECT q.id, q.question_type, q.statement_markdown, q.answer_key, q.status,
                     q.explanation_markdown,
                      (SELECT qs.subject_id FROM question_subjects qs
+                      JOIN subjects s ON s.id = qs.subject_id
                       WHERE qs.question_id = q.id
+                        AND s.preparation_id = ?1
+                        AND s.archived_at IS NULL
                         AND (?2 IS NULL OR qs.subject_id = ?2)
                       ORDER BY qs.subject_id LIMIT 1),
-                     (SELECT s.name FROM question_subjects qs JOIN subjects s ON s.id = qs.subject_id
+                     (SELECT s.name FROM question_subjects qs
+                      JOIN subjects s ON s.id = qs.subject_id
                       WHERE qs.question_id = q.id
+                        AND s.preparation_id = ?1
+                        AND s.archived_at IS NULL
                         AND (?2 IS NULL OR qs.subject_id = ?2)
                       ORDER BY qs.subject_id LIMIT 1)
              FROM questions q

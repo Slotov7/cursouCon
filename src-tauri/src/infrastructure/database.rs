@@ -5,7 +5,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use std::fs;
 use std::path::Path;
 
-pub(crate) const CURRENT_SCHEMA_VERSION: i64 = 35;
+pub(crate) const CURRENT_SCHEMA_VERSION: i64 = 37;
 
 impl LocalWorkspaceStore {
     pub(crate) fn prepare_active_database(
@@ -43,6 +43,9 @@ impl LocalWorkspaceStore {
 }
 
 fn enable_foreign_keys(connection: &Connection) -> Result<(), WorkspaceError> {
+    connection
+        .busy_timeout(std::time::Duration::from_secs(5))
+        .map_err(|error| map_database_error("configurar espera do banco local", error))?;
     connection
         .execute_batch("PRAGMA foreign_keys = ON;")
         .map_err(|error| map_database_error("ativar integridade", error))
@@ -125,10 +128,28 @@ fn prune_old_recovery_files(recovery_directory: &Path) {
         return;
     }
 
-    recovery_files.sort();
+    recovery_files.sort_by_key(|path| parse_recovery_sort_key(path));
     let excess = recovery_files.len() - PRE_MIGRATION_RECOVERY_LIMIT;
     for path in recovery_files.into_iter().take(excess) {
         let _ = fs::remove_file(path);
+    }
+}
+
+fn parse_recovery_sort_key(path: &Path) -> (u64, u128, String) {
+    let file_name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let parsed = file_name
+        .strip_prefix("pre-migration-v")
+        .and_then(|rest| rest.strip_suffix(".sqlite3"))
+        .and_then(|rest| rest.split_once('-'))
+        .and_then(|(version, timestamp)| {
+            Some((version.parse::<u64>().ok()?, timestamp.parse::<u128>().ok()?))
+        });
+    match parsed {
+        Some((version, timestamp)) => (version, timestamp, file_name),
+        None => (0, 0, file_name),
     }
 }
 
@@ -282,6 +303,14 @@ fn apply_migrations(connection: &mut Connection) -> Result<(), WorkspaceError> {
             include_str!("../../migrations/034_online_contests.sql"),
         ),
         (35_i64, include_str!("../../migrations/035_flashcards.sql")),
+        (
+            36_i64,
+            include_str!("../../migrations/036_interest_profile.sql"),
+        ),
+        (
+            37_i64,
+            include_str!("../../migrations/037_subject_reuse.sql"),
+        ),
     ];
 
     for (version, sql) in migrations {
@@ -364,7 +393,10 @@ mod tests {
             .expect("o banco ativo deve abrir para preparar a fixture");
         connection
             .execute_batch(
-                "DROP TABLE IF EXISTS flashcard_reviews;
+                "DROP INDEX IF EXISTS idx_subjects_shared_from;
+                 ALTER TABLE subjects DROP COLUMN shared_from_subject_id;
+                 DROP TABLE IF EXISTS interest_profile;
+                 DROP TABLE IF EXISTS flashcard_reviews;
                  DROP TABLE IF EXISTS flashcards;
                  DROP TABLE IF EXISTS discursive_attempts;
                  DROP TABLE IF EXISTS discursive_question_details;

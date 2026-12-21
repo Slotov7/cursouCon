@@ -10,7 +10,7 @@ use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs::{self, File};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
@@ -53,6 +53,7 @@ const EXPORT_TABLES: &[&str] = &[
     "study_session_duration_corrections",
     "flashcards",
     "flashcard_reviews",
+    "interest_profile",
 ];
 
 #[derive(Debug, Serialize)]
@@ -272,24 +273,39 @@ impl ExportStore for LocalWorkspaceStore {
         let file_name = format!("evolucao-{}.csv", Uuid::new_v4().simple());
         let path = exports_directory.join(file_name);
 
-        let mut file =
-            File::create(&path).map_err(|error| map_io_error("criar evolução em CSV", error))?;
-        // BOM para o Excel reconhecer UTF-8 e separador ";" conforme uso pt-BR.
-        file.write_all(&[0xEF, 0xBB, 0xBF])
-            .map_err(|error| map_io_error("gravar evolução em CSV", error))?;
-        writeln!(
-            file,
-            "data;sessoes_concluidas;segundos_efetivos;minutos_efetivos;xp"
-        )
-        .map_err(|error| map_io_error("gravar cabeçalho da evolução", error))?;
-        for (date, (session_count, effective_seconds, xp)) in &days {
+        let temporary_path =
+            exports_directory.join(format!(".evolucao-{}.csv.tmp", Uuid::new_v4().simple()));
+        let write_result: Result<(), WorkspaceError> = (|| {
+            let mut file = File::create(&temporary_path)
+                .map_err(|error| map_io_error("criar evolução em CSV", error))?;
+            // BOM para o Excel reconhecer UTF-8 e separador ";" conforme uso pt-BR.
+            file.write_all(&[0xEF, 0xBB, 0xBF])
+                .map_err(|error| map_io_error("gravar evolução em CSV", error))?;
             writeln!(
                 file,
-                "{date};{session_count};{effective_seconds};{};{xp}",
-                effective_seconds / 60
+                "data;sessoes_concluidas;segundos_efetivos;minutos_efetivos;xp"
             )
-            .map_err(|error| map_io_error("gravar linha da evolução", error))?;
+            .map_err(|error| map_io_error("gravar cabeçalho da evolução", error))?;
+            for (date, (session_count, effective_seconds, xp)) in &days {
+                writeln!(
+                    file,
+                    "{date};{session_count};{effective_seconds};{};{xp}",
+                    effective_seconds / 60
+                )
+                .map_err(|error| map_io_error("gravar linha da evolução", error))?;
+            }
+            file.sync_all()
+                .map_err(|error| map_io_error("confirmar gravação do CSV", error))?;
+            Ok(())
+        })();
+        if let Err(error) = write_result {
+            let _ = fs::remove_file(&temporary_path);
+            return Err(error);
         }
+        fs::rename(&temporary_path, &path).map_err(|error| {
+            let _ = fs::remove_file(&temporary_path);
+            map_io_error("publicar evolução em CSV", error)
+        })?;
 
         Ok(StudyProgressCsvExportResult {
             path: path.to_string_lossy().to_string(),
@@ -421,23 +437,47 @@ fn copy_attachment(
         ));
     }
 
-    let bytes =
-        fs::read(&source).map_err(|error| map_io_error("ler anexo da exportação", error))?;
-    let actual_hash = hash_bytes(&bytes);
+    let relative_path = format!("attachments/{normalized_hash}");
+    let destination = temporary_directory.join(&relative_path);
+    if let Some(parent) = destination.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|error| map_io_error("preparar pasta do anexo exportado", error))?;
+    }
+    let mut input =
+        File::open(&source).map_err(|error| map_io_error("ler anexo da exportação", error))?;
+    let mut output = File::create(&destination)
+        .map_err(|error| map_io_error("gravar anexo da exportação", error))?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    let mut byte_size: u64 = 0;
+    loop {
+        let read = input
+            .read(&mut buffer)
+            .map_err(|error| map_io_error("ler anexo da exportação", error))?;
+        if read == 0 {
+            break;
+        }
+        output
+            .write_all(&buffer[..read])
+            .map_err(|error| map_io_error("gravar anexo da exportação", error))?;
+        hasher.update(&buffer[..read]);
+        byte_size = byte_size.saturating_add(read as u64);
+    }
+    output
+        .sync_all()
+        .map_err(|error| map_io_error("confirmar anexo da exportação", error))?;
+    let actual_hash = format!("{:x}", hasher.finalize());
     if actual_hash != normalized_hash {
+        let _ = fs::remove_file(&destination);
         return Err(WorkspaceError::IncompleteWorkspace(
             "o hash de um anexo não corresponde ao nome do blob".to_string(),
         ));
     }
 
-    let relative_path = format!("attachments/{normalized_hash}");
-    write_export_file(&temporary_directory.join(&relative_path), &bytes)?;
     Ok(ExportAttachment {
         sha256: normalized_hash,
         relative_path,
-        byte_size: u64::try_from(bytes.len()).map_err(|_| {
-            WorkspaceError::InvalidInput("um anexo é grande demais para exportar".to_string())
-        })?,
+        byte_size,
     })
 }
 
@@ -448,12 +488,6 @@ fn normalize_hash(value: &str) -> Result<String, WorkspaceError> {
         ));
     }
     Ok(value.to_ascii_lowercase())
-}
-
-fn hash_bytes(bytes: &[u8]) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(bytes);
-    encode_hex(&hasher.finalize())
 }
 
 fn encode_hex(bytes: &[u8]) -> String {

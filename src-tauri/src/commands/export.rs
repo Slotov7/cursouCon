@@ -5,19 +5,29 @@ use crate::domain::export::{StudyProgressCsvExportResult, WorkspaceDataExportRes
 use tauri::AppHandle;
 
 #[tauri::command]
-pub fn export_workspace_data(app: AppHandle) -> Result<WorkspaceDataExportResult, CommandError> {
+pub async fn export_workspace_data(
+    app: AppHandle,
+) -> Result<WorkspaceDataExportResult, CommandError> {
     let store = local_workspace_store(&app)?;
-    ExportService::new(store)
-        .export_workspace_data()
-        .map_err(CommandError::from)
+    tauri::async_runtime::spawn_blocking(move || {
+        ExportService::new(store)
+            .export_workspace_data()
+            .map_err(CommandError::from)
+    })
+    .await
+    .map_err(|error| CommandError::new("export_task_error", format!("Falha interna ao exportar dados: {error}")))?
 }
 
 #[tauri::command]
-pub fn export_study_progress_csv(
+pub async fn export_study_progress_csv(
     app: AppHandle,
 ) -> Result<StudyProgressCsvExportResult, CommandError> {
     let store = local_workspace_store(&app)?;
-    ExportService::new(store)
-        .export_study_progress_csv()
-        .map_err(CommandError::from)
+    tauri::async_runtime::spawn_blocking(move || {
+        ExportService::new(store)
+            .export_study_progress_csv()
+            .map_err(CommandError::from)
+    })
+    .await
+    .map_err(|error| CommandError::new("export_task_error", format!("Falha interna ao exportar CSV: {error}")))?
 }

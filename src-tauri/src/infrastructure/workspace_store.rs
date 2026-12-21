@@ -223,6 +223,9 @@ impl LocalWorkspaceStore {
         let database_file = self.active_database_file(record.manifest.workspace_id);
         let connection = Connection::open(database_file)
             .map_err(|error| WorkspaceError::Database(format!("abrir sessão ativa: {error}")))?;
+        connection
+            .busy_timeout(std::time::Duration::from_secs(5))
+            .map_err(|error| WorkspaceError::Database(format!("configurar tempo de espera: {error}")))?;
         let has_active_session: i64 = connection
             .query_row(
                 "SELECT EXISTS(

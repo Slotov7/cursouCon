@@ -12,7 +12,7 @@ use crate::domain::question_transfer::{
     QuestionExportResult, QuestionImportPreview, QuestionImportResult,
 };
 use serde::Deserialize;
-use std::path::Path;
+use std::path::PathBuf;
 use tauri::{AppHandle, Manager};
 
 #[derive(Debug, Deserialize)]
@@ -394,31 +394,61 @@ pub fn set_notebook_entry(
 }
 
 #[tauri::command]
-pub fn preview_question_import(
+pub async fn preview_question_import(
     app: AppHandle,
     request: QuestionImportFileRequest,
 ) -> Result<QuestionImportPreview, CommandError> {
     let store = local_workspace_store(&app)?;
-    QuestionService::new(store)
-        .preview_import(Path::new(&request.source_path))
-        .map_err(CommandError::from)
+    let source_path = PathBuf::from(request.source_path);
+    tauri::async_runtime::spawn_blocking(move || {
+        QuestionService::new(store)
+            .preview_import(&source_path)
+            .map_err(CommandError::from)
+    })
+    .await
+    .map_err(|error| {
+        CommandError::new(
+            "question_import_task_error",
+            format!("Falha interna ao pré-visualizar importação: {error}"),
+        )
+    })?
 }
 
 #[tauri::command]
-pub fn import_questions(
+pub async fn import_questions(
     app: AppHandle,
     request: ImportQuestionsRequest,
 ) -> Result<QuestionImportResult, CommandError> {
     let store = local_workspace_store(&app)?;
-    QuestionService::new(store)
-        .import_questions(Path::new(&request.source_path), &request.expected_file_hash)
-        .map_err(CommandError::from)
+    let source_path = PathBuf::from(request.source_path);
+    let expected_file_hash = request.expected_file_hash;
+    tauri::async_runtime::spawn_blocking(move || {
+        QuestionService::new(store)
+            .import_questions(&source_path, &expected_file_hash)
+            .map_err(CommandError::from)
+    })
+    .await
+    .map_err(|error| {
+        CommandError::new(
+            "question_import_task_error",
+            format!("Falha interna ao importar questões: {error}"),
+        )
+    })?
 }
 
 #[tauri::command]
-pub fn export_questions(app: AppHandle) -> Result<QuestionExportResult, CommandError> {
+pub async fn export_questions(app: AppHandle) -> Result<QuestionExportResult, CommandError> {
     let store = local_workspace_store(&app)?;
-    QuestionService::new(store)
-        .export_questions()
-        .map_err(CommandError::from)
+    tauri::async_runtime::spawn_blocking(move || {
+        QuestionService::new(store)
+            .export_questions()
+            .map_err(CommandError::from)
+    })
+    .await
+    .map_err(|error| {
+        CommandError::new(
+            "question_export_task_error",
+            format!("Falha interna ao exportar questões: {error}"),
+        )
+    })?
 }

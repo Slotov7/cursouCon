@@ -916,12 +916,42 @@ impl StudyStore for LocalWorkspaceStore {
         let planned_days = load_planned_study_days(&connection, as_of_date)?;
         let streak = calculate_study_streak(&planned_days, as_of_date);
 
+        // O período é baseado nas datas UTC persistidas, inclusive para sessões manuais.
+        let (start_date, weekly_sessions, weekly_seconds, first_graded, first_correct, completed_reviews) = connection
+            .query_row(
+                "WITH bounds AS (SELECT date(?1, '-6 days') AS start_date, date(?1) AS end_date),
+                 ranked AS (
+                    SELECT a.result, a.answered_at, q.status,
+                           ROW_NUMBER() OVER (PARTITION BY a.question_id ORDER BY a.answered_at, a.rowid) AS ordinal
+                    FROM question_attempts a JOIN questions q ON q.id = a.question_id
+                    WHERE date(a.answered_at) <= (SELECT end_date FROM bounds)
+                 )
+                 SELECT start_date,
+                    (SELECT COUNT(*) FROM study_sessions WHERE status = 'completed' AND date(ended_at) BETWEEN start_date AND end_date),
+                    (SELECT COALESCE(SUM(effective_seconds), 0) FROM study_sessions WHERE status = 'completed' AND date(ended_at) BETWEEN start_date AND end_date),
+                    (SELECT COUNT(*) FROM ranked WHERE status <> 'annulled' AND ordinal = 1 AND result IN ('correct', 'incorrect') AND date(answered_at) BETWEEN start_date AND end_date),
+                    (SELECT COUNT(*) FROM ranked WHERE status <> 'annulled' AND ordinal = 1 AND result = 'correct' AND date(answered_at) BETWEEN start_date AND end_date),
+                    (SELECT COUNT(*) FROM study_reviews WHERE status = 'completed' AND date(completed_at) BETWEEN start_date AND end_date)
+                 FROM bounds",
+                params![as_of_date],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?, row.get::<_, i64>(2)?, row.get::<_, i64>(3)?, row.get::<_, i64>(4)?, row.get::<_, i64>(5)?)),
+            ).map_err(|error| map_database_error("calcular resumo dos últimos sete dias", error))?;
+
         Ok(StudyProgressSummary {
             total_xp,
             completed_sessions,
             effective_seconds,
             streak,
             recent_sessions,
+            last_seven_days: crate::domain::study::StudyWeeklySummary {
+                start_date,
+                end_date: as_of_date.to_string(),
+                completed_sessions: weekly_sessions,
+                effective_seconds: weekly_seconds,
+                first_attempt_graded: first_graded,
+                first_attempt_correct: first_correct,
+                completed_reviews,
+            },
         })
     }
 }
@@ -1240,7 +1270,7 @@ fn ensure_task_has_no_open_session(
     let has_open_session: Option<i64> = transaction
         .query_row(
             "SELECT 1 FROM study_sessions
-             WHERE task_id = ?1 AND status IN ('active', 'paused')
+             WHERE task_id = ?1 AND status IN ('active', 'paused', 'interrupted')
              LIMIT 1",
             params![task_id],
             |row| row.get(0),
@@ -1816,6 +1846,49 @@ mod tests {
             .expect("a cópia deve existir")
             .is_file());
 
+        let _ = fs::remove_dir_all(workspace_path);
+        let _ = fs::remove_dir_all(app_data_dir);
+    }
+
+    #[test]
+    fn weekly_summary_uses_full_history_and_excludes_repeats_outside_period() {
+        let workspace_path = std::env::temp_dir().join(format!("weekly-{}", Uuid::new_v4()));
+        let app_data_dir = std::env::temp_dir().join(format!("weekly-data-{}", Uuid::new_v4()));
+        let store = LocalWorkspaceStore::new(app_data_dir.clone());
+        store
+            .create_workspace(&workspace_path, "Semana")
+            .expect("criar espaço");
+        let connection = store.active_database().expect("abrir banco");
+        for (id, ended_at, seconds) in [
+            ("old", "2032-01-03 12:00:00", 300),
+            ("first", "2032-01-04 12:00:00", 600),
+            ("last", "2032-01-10 12:00:00", 900),
+            ("future", "2032-01-11 12:00:00", 1200),
+        ] {
+            connection.execute("INSERT INTO study_sessions (id, started_at, ended_at, effective_seconds, status) VALUES (?1, ?2, ?2, ?3, 'completed')", params![id, ended_at, seconds]).expect("inserir sessão");
+        }
+        for id in ["new", "repeat", "annulled"] {
+            connection.execute("INSERT INTO questions (id, question_type, statement_markdown, status) VALUES (?1, 'true_false', 'Teste', ?2)", params![id, if id == "annulled" { "annulled" } else { "active" }]).expect("inserir questão");
+        }
+        for (id, question, result, date) in [
+            ("a", "repeat", "incorrect", "2032-01-03 12:00:00"),
+            ("b", "repeat", "correct", "2032-01-04 12:00:00"),
+            ("c", "new", "correct", "2032-01-10 12:00:00"),
+            ("d", "annulled", "correct", "2032-01-10 12:00:00"),
+        ] {
+            connection.execute("INSERT INTO question_attempts (id, question_id, confidence, elapsed_seconds, result, answered_at) VALUES (?1, ?2, 'certain', 0, ?3, ?4)", params![id, question, result, date]).expect("inserir tentativa");
+        }
+        drop(connection);
+        let summary = store
+            .study_progress("2032-01-10")
+            .expect("calcular resumo")
+            .last_seven_days;
+        assert_eq!(summary.start_date, "2032-01-04");
+        assert_eq!(summary.completed_sessions, 2);
+        assert_eq!(summary.effective_seconds, 1500);
+        assert_eq!(summary.first_attempt_graded, 1);
+        assert_eq!(summary.first_attempt_correct, 1);
+        assert_eq!(summary.completed_reviews, 0);
         let _ = fs::remove_dir_all(workspace_path);
         let _ = fs::remove_dir_all(app_data_dir);
     }

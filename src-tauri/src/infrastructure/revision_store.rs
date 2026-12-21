@@ -5,7 +5,7 @@ use super::{
         read_json_file, safe_directory_stem, sha256_file, validate_database_file,
         validate_hash_name, write_json_file,
     },
-    map_io_error,
+    map_database_error, map_io_error,
     workspace_store::LocalWorkspaceStore,
 };
 use crate::application::revision_service::RevisionStore;
@@ -14,7 +14,7 @@ use crate::domain::revision::{
     RevisionBlobReference, RevisionManifest, RevisionSummary, SyncDestinationSettings,
     REVISION_DATABASE_FILE, REVISION_FORMAT_VERSION, REVISION_MANIFEST_FILE,
 };
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OpenFlags};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -626,6 +626,28 @@ fn validate_revision(
         if sha256_file(&blob_path)? != reference.sha256 {
             return Err(WorkspaceError::InvalidBackup(
                 "um blob da revisão não corresponde ao hash declarado".to_string(),
+            ));
+        }
+    }
+
+    let connection = Connection::open_with_flags(&database_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|error| map_database_error("ler referências de blobs da revisão", error))?;
+    let mut statement = connection
+        .prepare(
+            "SELECT DISTINCT content_hash FROM materials WHERE source_url IS NULL
+             UNION
+             SELECT DISTINCT sha256 FROM question_attachments",
+        )
+        .map_err(|error| map_database_error("consultar blobs exigidos pela revisão", error))?;
+    let required_hashes = statement
+        .query_map([], |row| row.get::<_, String>(0))
+        .map_err(|error| map_database_error("listar blobs exigidos pela revisão", error))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| map_database_error("ler blobs exigidos pela revisão", error))?;
+    for required_hash in required_hashes {
+        if !seen_hashes.contains(&required_hash) {
+            return Err(WorkspaceError::InvalidBackup(
+                "a revisão não contém todos os anexos exigidos pelo banco".to_string(),
             ));
         }
     }
