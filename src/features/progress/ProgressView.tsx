@@ -7,19 +7,22 @@ import {
   exportStudyProgressCsv,
   getDesktopErrorMessage,
   getExternalQuestionBatches,
+  getGamificationOverview,
   getQuestionPerformance,
   getStudyPlan,
   getStudyProgress,
 } from "../../shared/desktop/commands";
 import type {
   ExternalQuestionBatchSummary,
+  GamificationOverview,
   QuestionPerformanceSummary,
   StudyHistoryEntry,
   StudyPlan,
   StudyProgressSummary,
   StudySessionDifficulty,
 } from "../../shared/desktop/contracts";
-import { dateKeyForTimezone } from "../../shared/date";
+import { GamificationMilestonesPanel } from "./GamificationMilestonesPanel";
+import { dateKeyForTimezone, displayTimezone } from "../../shared/date";
 import {
   buttonOutlineLightClass,
   buttonPrimaryClass,
@@ -101,27 +104,56 @@ export function ProgressView({ refreshKey, showGamification, timezone, onOpenTod
   const [externalCorrect, setExternalCorrect] = useState("");
   const [isSavingExternal, setIsSavingExternal] = useState(false);
   const [isExportingCsv, setIsExportingCsv] = useState(false);
+  const [gamificationOverview, setGamificationOverview] = useState<GamificationOverview | null>(null);
+  const [isGamificationLoading, setIsGamificationLoading] = useState(false);
+  const [gamificationError, setGamificationError] = useState<string | null>(null);
   useEffect(() => {
     let cancelled = false;
     setIsLoading(true);
+    const todayKey = dateKeyForTimezone(timezone);
 
-    getStudyProgress({ asOfDate: dateKeyForTimezone(timezone) })
-      .then((loadedSummary) => {
+    const loadProgressAndGamification = async () => {
+      if (showGamification) {
+        setIsGamificationLoading(true);
+        try {
+          const overview = await getGamificationOverview(todayKey);
+          if (!cancelled) {
+            setGamificationOverview(overview);
+            setGamificationError(null);
+          }
+        } catch (operationError: unknown) {
+          if (!cancelled) {
+            setGamificationError(getDesktopErrorMessage(operationError));
+          }
+        } finally {
+          if (!cancelled) {
+            setIsGamificationLoading(false);
+          }
+        }
+      } else {
+        setGamificationOverview(null);
+        setGamificationError(null);
+        setIsGamificationLoading(false);
+      }
+
+      try {
+        const loadedSummary = await getStudyProgress({ asOfDate: todayKey });
         if (!cancelled) {
           setSummary(loadedSummary);
           setError(null);
         }
-      })
-      .catch((operationError: unknown) => {
+      } catch (operationError: unknown) {
         if (!cancelled) {
           setError(getDesktopErrorMessage(operationError));
         }
-      })
-      .finally(() => {
+      } finally {
         if (!cancelled) {
           setIsLoading(false);
         }
-      });
+      }
+    };
+
+    void loadProgressAndGamification();
 
     getStudyPlan()
       .then((loadedPlan) => {
@@ -132,7 +164,7 @@ export function ProgressView({ refreshKey, showGamification, timezone, onOpenTod
       });
 
     setIsQuestionMetricsLoading(true);
-    Promise.all([getQuestionPerformance(new Date().toISOString().slice(0, 10)), getExternalQuestionBatches()])
+    Promise.all([getQuestionPerformance(todayKey), getExternalQuestionBatches()])
       .then(([performance, batches]) => {
         if (!cancelled) {
           setQuestionPerformance(performance);
@@ -150,7 +182,7 @@ export function ProgressView({ refreshKey, showGamification, timezone, onOpenTod
     return () => {
       cancelled = true;
     };
-  }, [refreshKey, retryVersion, timezone]);
+  }, [refreshKey, retryVersion, showGamification, timezone]);
 
   const levelInfo = useMemo(() => {
     return calculateLevel(summary?.totalXp ?? 0);
@@ -178,8 +210,8 @@ export function ProgressView({ refreshKey, showGamification, timezone, onOpenTod
 
   const handleCreateManualStudy = async () => {
     const minutes = Number(manualMinutes);
-    if (!manualTitle.trim() || !Number.isInteger(minutes) || minutes < 1 || minutes > 10_080) {
-      setActionError("Informe título e uma duração entre 1 e 10.080 minutos.");
+    if (!manualTitle.trim() || !manualDate.trim() || !Number.isInteger(minutes) || minutes < 1 || minutes > 10_080) {
+      setActionError("Informe título, data e uma duração entre 1 e 10.080 minutos.");
       return;
     }
 
@@ -220,7 +252,7 @@ export function ProgressView({ refreshKey, showGamification, timezone, onOpenTod
   const handleCreateExternalBatch = async () => {
     const answeredCount = Number(externalAnswered);
     const correctCount = Number(externalCorrect);
-    if (!externalDate || !Number.isInteger(answeredCount) || answeredCount < 1 ||
+    if (!externalDate || !externalAnswered.trim() || !externalCorrect.trim() || !Number.isInteger(answeredCount) || answeredCount < 1 ||
       !Number.isInteger(correctCount) || correctCount < 0 || correctCount > answeredCount) {
       setActionError("Informe data, número de respondidas acima de zero e acertos entre zero e o total respondido.");
       return;
@@ -312,7 +344,7 @@ export function ProgressView({ refreshKey, showGamification, timezone, onOpenTod
     return [...activity.values()].sort((left, right) => right.effectiveSeconds - left.effectiveSeconds);
   }, [summary?.recentSessions]);
 
-  if (isLoading) {
+  if (isLoading && !summary) {
     return <ProgressState message="Carregando dados de evolução local..." />;
   }
 
@@ -581,6 +613,17 @@ export function ProgressView({ refreshKey, showGamification, timezone, onOpenTod
         </section>
       )}
 
+      <section className="glass-card rounded-2xl p-5 lg:p-6" aria-labelledby="weekly-summary-title">
+        <Eyebrow>Resumo de estudos</Eyebrow>
+        <h3 id="weekly-summary-title" className="mt-1 font-heading text-lg font-bold text-ink">Últimos 7 dias</h3>
+        <p className="mt-1 text-xs text-muted">De {summary.lastSevenDays.startDate} até {summary.lastSevenDays.endDate}, inclusive. Datas dos registros em UTC; sessões são contadas no dia da conclusão.</p>
+        <div className="mt-4 grid gap-3 sm:grid-cols-3">
+          <div className="rounded-xl border border-line bg-paper/50 p-3"><p className="text-xs text-muted">Tempo em sessões concluídas</p><p className="mt-1 font-bold text-ink">{formatDuration(summary.lastSevenDays.effectiveSeconds)}</p><p className="text-xs text-muted">{summary.lastSevenDays.completedSessions} sessões</p></div>
+          <QuestionMetric label="Primeiras tentativas" correct={summary.lastSevenDays.firstAttemptCorrect} total={summary.lastSevenDays.firstAttemptGraded} detail="Questões objetivas, sem anuladas" />
+          <div className="rounded-xl border border-line bg-paper/50 p-3"><p className="text-xs text-muted">Revisões de assunto concluídas</p><p className="mt-1 font-bold text-ink">{summary.lastSevenDays.completedReviews}</p><p className="text-xs text-muted">Cartões são contabilizados separadamente.</p></div>
+        </div>
+      </section>
+
       <section className="glass-card rounded-2xl p-5 lg:p-6" aria-labelledby="question-performance-title">
         <div className="border-b border-line pb-3">
           <Eyebrow>Questões</Eyebrow>
@@ -612,6 +655,21 @@ export function ProgressView({ refreshKey, showGamification, timezone, onOpenTod
               <p className="mt-4 rounded-xl border border-dashed border-line bg-paper/60 p-4 text-sm text-muted">
                 Responda questões em Questões ou registre respostas de outra plataforma para ver seu desempenho aqui.
               </p>
+            )}
+            {questionPerformance.subjects.length > 0 && (
+              <div className="mt-5 border-t border-line pt-4">
+                <h4 className="text-sm font-bold text-ink">Desempenho por assunto</h4>
+                <p className="mt-1 text-xs text-muted">Resultados originais acumulados até {questionPerformance.asOfDate}; uma questão vinculada a mais de um assunto aparece em cada um. Lotes externos não entram nesta tabela.</p>
+                <ul className="mt-3 grid gap-2">
+                  {questionPerformance.subjects.map((subject) => (
+                    <li key={subject.subjectId} className="rounded-xl border border-line bg-paper/50 p-3 text-sm text-ink">
+                      <strong>{subject.subjectName}</strong>
+                      <p className="mt-1 text-xs text-muted">Primeiras tentativas: {subject.firstAttemptCorrect}/{subject.firstAttemptGraded} acertos{subject.firstAttemptGraded ? ` (${Math.round(subject.firstAttemptCorrect / subject.firstAttemptGraded * 100)}%)` : ""} · Acertos com dúvida ou chute: {subject.firstCorrectUncertain}</p>
+                      <p className="mt-1 text-xs text-muted">Repetições: {subject.repeatCorrect}/{subject.repeatGraded} acertos{subject.firstAttemptGraded > 0 && subject.firstAttemptGraded < 10 ? " · Amostra pequena; interprete com cuidado." : ""}</p>
+                    </li>
+                  ))}
+                </ul>
+              </div>
             )}
             {externalBatches.length > 0 && (
               <div className="mt-5 border-t border-line pt-4">
@@ -674,6 +732,14 @@ export function ProgressView({ refreshKey, showGamification, timezone, onOpenTod
           </div>
 
           </section>
+        )}
+
+        {showGamification && (
+          <GamificationMilestonesPanel
+            overview={gamificationOverview}
+            isLoading={isGamificationLoading}
+            error={gamificationError}
+          />
         )}
 
       </div>
@@ -773,12 +839,12 @@ export function ProgressView({ refreshKey, showGamification, timezone, onOpenTod
                   <div className="min-w-0 flex-1">
                     <h4 className="truncate font-bold text-xs text-ink">{session.taskTitle}</h4>
                     <p className="mt-0.5 text-[11px] text-muted">
-                      {session.subjectName || "Geral"} · {formatHistoryDate(session.endedAt)} · {session.origin === "manual" ? "registro manual" : "cronômetro"}
+                      {session.subjectName || "Geral"} · {formatHistoryDate(session.endedAt, timezone)} · {session.origin === "manual" ? "registro manual" : "cronômetro"}
                     </p>
                     {session.durationCorrectionCount > 0 ? (
                       <p className="mt-1 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
                         Duração corrigida {session.durationCorrectionCount}x
-                        {session.lastDurationCorrectionAt ? ` · ${formatHistoryDate(session.lastDurationCorrectionAt)}` : ""}
+                        {session.lastDurationCorrectionAt ? ` · ${formatHistoryDate(session.lastDurationCorrectionAt, timezone)}` : ""}
                       </p>
                     ) : null}
                     {(session.summaryMarkdown || session.difficulty || session.nextSteps) && (
@@ -812,9 +878,11 @@ export function ProgressView({ refreshKey, showGamification, timezone, onOpenTod
                   <span className="font-mono text-muted tabular-nums bg-paper-deep px-2.5 py-1 rounded-lg border border-line">
                     {formatDuration(session.effectiveSeconds)}
                   </span>
-                  <span className="rounded-full bg-orange-500/20 px-2.5 py-1 text-[11px] font-extrabold text-orange-600 dark:text-orange-400 border border-orange-500/30">
-                    +{session.xpGranted} XP
-                  </span>
+                  {showGamification && (
+                    <span className="rounded-full bg-orange-500/20 px-2.5 py-1 text-[11px] font-extrabold text-orange-600 dark:text-orange-400 border border-orange-500/30">
+                      +{session.xpGranted} XP
+                    </span>
+                  )}
                   <button
                     type="button"
                     className={`${buttonQuietClass} px-2.5 py-1 text-[11px]`}
@@ -938,7 +1006,7 @@ function formatSessionDifficulty(difficulty: "easy" | "normal" | "hard"): string
   return "Regular";
 }
 
-function formatHistoryDate(value: string): string {
+function formatHistoryDate(value: string, timezone: string): string {
   const normalized = value.includes("T") ? value : `${value.replace(" ", "T")}Z`;
   const date = new Date(normalized);
   if (Number.isNaN(date.getTime())) {
@@ -948,5 +1016,6 @@ function formatHistoryDate(value: string): string {
     day: "2-digit",
     month: "short",
     year: "numeric",
+    timeZone: displayTimezone(timezone),
   }).format(date);
 }

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import {
   createPreparation,
   getDesktopErrorMessage,
+  getInterestProfile,
   getManualContests,
   getOnlineContests,
   getStudyPlan,
@@ -9,6 +10,7 @@ import {
   openMaterial,
   pickPdfFile,
   refreshOnlineContests,
+  saveInterestProfile,
   saveOnlineContestNotice,
   saveManualContest,
   setManualContestFavorite,
@@ -17,12 +19,17 @@ import {
 } from "../../shared/desktop/commands";
 import type {
   ContestStatus,
+  InterestProfile,
   ManualContestSummary,
   OnlineContestSnapshot,
   OnlineContestSummary,
   PreparationSummary,
+  SaveInterestProfileRequest,
   SaveManualContestRequest,
 } from "../../shared/desktop/contracts";
+import { InterestProfilePanel } from "./InterestProfilePanel";
+import { hasConfiguredInterestProfile, matchesInterestProfile } from "./interestProfile";
+import { OpportunityComparisonPanel } from "./OpportunityComparisonPanel";
 import { dateKeyForTimezone } from "../../shared/date";
 import {
   buttonPrimaryClass,
@@ -125,6 +132,12 @@ export function ExploreView({ refreshKey, timezone }: ExploreViewProps) {
   const [formError, setFormError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [isConverting, setIsConverting] = useState(false);
+  const [interestProfile, setInterestProfile] = useState<InterestProfile | null>(null);
+  const [isInterestLoading, setIsInterestLoading] = useState(true);
+  const [isInterestSaving, setIsInterestSaving] = useState(false);
+  const [interestError, setInterestError] = useState<string | null>(null);
+  const [filterByProfile, setFilterByProfile] = useState(false);
+  const [studiedSubjectNames, setStudiedSubjectNames] = useState<string[]>([]);
 
   useEffect(() => {
     let cancelled = false;
@@ -169,6 +182,36 @@ export function ExploreView({ refreshKey, timezone }: ExploreViewProps) {
     };
   }, [refreshKey, retryVersion]);
 
+  useEffect(() => {
+    let cancelled = false;
+    setIsInterestLoading(true);
+    getInterestProfile()
+      .then((loadedProfile) => {
+        if (!cancelled) {
+          setInterestProfile(loadedProfile);
+          setInterestError(null);
+        }
+      })
+      .catch((operationError: unknown) => {
+        if (!cancelled) setInterestError(getDesktopErrorMessage(operationError));
+      })
+      .finally(() => {
+        if (!cancelled) setIsInterestLoading(false);
+      });
+
+    getStudyPlan()
+      .then((studyPlan) => {
+        if (!cancelled) {
+          setStudiedSubjectNames(studyPlan.subjects.map((subject) => subject.name));
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshKey, retryVersion]);
+
   const visibleContests = useMemo(() => {
     const normalizedSearch = search.trim().toLocaleLowerCase("pt-BR");
     return contests.filter((contest) => {
@@ -185,6 +228,7 @@ export function ExploreView({ refreshKey, timezone }: ExploreViewProps) {
     const maximumSalary = parseSalaryFilter(onlineFilters.maximumSalary);
     return (onlineSnapshot?.opportunities ?? []).filter((opportunity) => {
       if (filter === "favorites" && !opportunity.isFavorite) return false;
+      if (filterByProfile && interestProfile && !matchesInterestProfile(opportunity, interestProfile).matches) return false;
       if (onlineFilters.area && opportunity.area !== onlineFilters.area) return false;
       if (onlineFilters.location && opportunity.location !== onlineFilters.location) return false;
       if (onlineFilters.education && opportunity.education !== onlineFilters.education) return false;
@@ -206,7 +250,7 @@ export function ExploreView({ refreshKey, timezone }: ExploreViewProps) {
         opportunity.education,
       ].some((value) => value?.toLocaleLowerCase("pt-BR").includes(normalizedSearch));
     });
-  }, [filter, onlineFilters, onlineSnapshot, search]);
+  }, [filter, filterByProfile, interestProfile, onlineFilters, onlineSnapshot, search]);
 
   const onlineFilterOptions = useMemo(() => {
     const opportunities = onlineSnapshot?.opportunities ?? [];
@@ -217,6 +261,25 @@ export function ExploreView({ refreshKey, timezone }: ExploreViewProps) {
       boards: uniqueValues(opportunities.map((opportunity) => opportunity.board)),
     };
   }, [onlineSnapshot]);
+
+  const handleSaveInterestProfile = async (request: SaveInterestProfileRequest) => {
+    setIsInterestSaving(true);
+    setInterestError(null);
+    setMessage(null);
+    try {
+      const saved = await saveInterestProfile(request);
+      setInterestProfile(saved);
+      if (!hasConfiguredInterestProfile(saved)) {
+        setFilterByProfile(false);
+      }
+      setMessage("Perfil de interesse salvo neste espaço.");
+    } catch (operationError: unknown) {
+      setInterestError(getDesktopErrorMessage(operationError));
+      throw operationError;
+    } finally {
+      setIsInterestSaving(false);
+    }
+  };
 
   const openNewContestForm = () => {
     setEditingId(null);
@@ -246,6 +309,7 @@ export function ExploreView({ refreshKey, timezone }: ExploreViewProps) {
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (isSaving) return;
     setFormError(null);
     setMessage(null);
     setIsSaving(true);
@@ -412,7 +476,7 @@ export function ExploreView({ refreshKey, timezone }: ExploreViewProps) {
 
   const handleConvertOnline = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!conversion) return;
+    if (!conversion || isConverting) return;
     setConversionError(null);
     setMessage(null);
     setIsConverting(true);
@@ -505,7 +569,7 @@ export function ExploreView({ refreshKey, timezone }: ExploreViewProps) {
   const upcomingAlerts = [
     ...buildUpcomingAlerts(contests, timezone),
     ...buildUpcomingOnlineAlerts(onlineSnapshot?.opportunities ?? [], timezone),
-  ];
+  ].sort((left, right) => left.daysRemaining - right.daysRemaining || left.contestName.localeCompare(right.contestName, "pt-BR"));
   const conversionOpportunity = conversion
     ? onlineSnapshot?.opportunities.find((opportunity) => opportunity.id === conversion.opportunityId) ?? null
     : null;
@@ -559,6 +623,18 @@ export function ExploreView({ refreshKey, timezone }: ExploreViewProps) {
           {isRefreshingOnline ? "Buscando concursos..." : "Buscar concursos"}
         </button>
       </section>
+      <InterestProfilePanel
+        profile={interestProfile}
+        isLoading={isInterestLoading}
+        isSaving={isInterestSaving}
+        error={interestError}
+        onSave={handleSaveInterestProfile}
+      />
+      <OpportunityComparisonPanel
+        opportunities={onlineSnapshot?.opportunities ?? []}
+        profile={interestProfile}
+        studiedSubjectNames={studiedSubjectNames}
+      />
       {noticeError && <p className="rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-xs text-red-600" role="alert">{noticeError}</p>}
       {message && (
         <div className="flex items-center justify-between gap-4 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-4 text-xs font-medium text-emerald-700 dark:text-emerald-300" role="status">
@@ -694,15 +770,15 @@ export function ExploreView({ refreshKey, timezone }: ExploreViewProps) {
           <form className="grid gap-4 sm:grid-cols-2" onSubmit={handleConvertOnline}>
             <label className={`${fieldClass} sm:col-span-2`}>
               Preparação <span className="text-red-600">*</span>
-              <input className={inputClass} value={conversion.name} onChange={(event) => setConversion({ ...conversion, name: event.target.value })} maxLength={160} required disabled={isConverting} />
+              <input className={inputClass} value={conversion.name} onChange={(event) => { setConversion({ ...conversion, name: event.target.value }); setDuplicatePreparation(null); setDuplicateAcknowledged(false); }} maxLength={160} required disabled={isConverting} />
             </label>
             <label className={fieldClass}>
               Órgão <span className="font-normal text-muted">(opcional)</span>
-              <input className={inputClass} value={conversion.organization} onChange={(event) => setConversion({ ...conversion, organization: event.target.value })} maxLength={120} disabled={isConverting} />
+              <input className={inputClass} value={conversion.organization} onChange={(event) => { setConversion({ ...conversion, organization: event.target.value }); setDuplicatePreparation(null); setDuplicateAcknowledged(false); }} maxLength={120} disabled={isConverting} />
             </label>
             <label className={fieldClass}>
               Cargo <span className="font-normal text-muted">(opcional)</span>
-              <input className={inputClass} value={conversion.role} onChange={(event) => setConversion({ ...conversion, role: event.target.value })} maxLength={120} disabled={isConverting} />
+              <input className={inputClass} value={conversion.role} onChange={(event) => { setConversion({ ...conversion, role: event.target.value }); setDuplicatePreparation(null); setDuplicateAcknowledged(false); }} maxLength={120} disabled={isConverting} />
             </label>
             <label className={fieldClass}>
               Banca <span className="font-normal text-muted">(opcional)</span>
@@ -778,7 +854,20 @@ export function ExploreView({ refreshKey, timezone }: ExploreViewProps) {
             <Eyebrow>Resultados da fonte</Eyebrow>
             <h3 id="online-contest-list-title" className="mt-1 font-heading text-lg font-bold text-ink">Oportunidades online</h3>
           </div>
-          <span className="text-xs font-semibold text-muted">{visibleOnlineContests.length} exibidas</span>
+          <div className="flex flex-wrap items-center gap-3">
+            {hasConfiguredInterestProfile(interestProfile) && (
+              <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-line bg-paper px-3 py-1.5 text-xs font-semibold text-ink">
+                <input
+                  type="checkbox"
+                  className="h-3.5 w-3.5 accent-blue-600"
+                  checked={filterByProfile}
+                  onChange={(event) => setFilterByProfile(event.target.checked)}
+                />
+                <span>Filtrar pelo meu perfil</span>
+              </label>
+            )}
+            <span className="text-xs font-semibold text-muted">{visibleOnlineContests.length} exibidas</span>
+          </div>
         </div>
         <details className="rounded-xl border border-line bg-paper/60 p-4">
           <summary className="cursor-pointer text-xs font-semibold text-ink">
