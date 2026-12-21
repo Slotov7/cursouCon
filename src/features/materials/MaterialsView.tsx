@@ -58,6 +58,7 @@ export function MaterialsView({ plan, refreshKey }: MaterialsViewProps) {
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [isImportingModalOpen, setIsImportingModalOpen] = useState(false);
+  const [notesRefreshVersion, setNotesRefreshVersion] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -244,6 +245,7 @@ export function MaterialsView({ plan, refreshKey }: MaterialsViewProps) {
         return nextDrafts;
       });
       setReaderMaterial((currentMaterial) => currentMaterial?.id === material.id ? null : currentMaterial);
+      setNotesRefreshVersion((version) => version + 1);
       setMessage(removedNotes > 0
         ? `Material removido. ${removedNotes} ${removedNotes === 1 ? "anotação ligada somente a ele também foi removida" : "anotações ligadas somente a ele também foram removidas"}.`
         : "Material removido da biblioteca.");
@@ -374,6 +376,7 @@ export function MaterialsView({ plan, refreshKey }: MaterialsViewProps) {
       {readerMaterial && (
         <Suspense fallback={<p className="rounded-2xl border border-line bg-card p-6 text-sm text-muted">Carregando leitor de PDF...</p>}>
           <PdfReader
+            key={readerMaterial.id}
             material={readerMaterial}
             onClose={() => setReaderMaterial(null)}
             onMaterialUpdated={handleMaterialUpdated}
@@ -694,6 +697,7 @@ export function MaterialsView({ plan, refreshKey }: MaterialsViewProps) {
                     <button
                       type="button"
                       onClick={() => handleOpenExternal(item)}
+                      disabled={isBusy}
                       className={`${buttonQuietClass} text-xs px-2.5 py-1`}
                       title="Abrir com o aplicativo padrão do sistema"
                     >
@@ -703,6 +707,7 @@ export function MaterialsView({ plan, refreshKey }: MaterialsViewProps) {
                   </div>
                   </details>
                   <button type="button" onClick={() => handleOpenIntegrated(item)}
+                    disabled={isBusy}
                     className={`${buttonPrimaryClass} self-start px-3.5 py-1 text-xs`}>
                     {isPdfMaterial(item) ? "Ler PDF" : item.sourceUrl ? "Abrir link" : "Abrir arquivo"}
                   </button>
@@ -721,7 +726,7 @@ export function MaterialsView({ plan, refreshKey }: MaterialsViewProps) {
           <NotesPanel
             plan={plan}
             materials={materials}
-            refreshKey={refreshKey}
+            refreshKey={refreshKey + notesRefreshVersion}
             onNotesChanged={setNotes}
           />
           </div>

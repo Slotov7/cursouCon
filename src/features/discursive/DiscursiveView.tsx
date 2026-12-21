@@ -85,13 +85,16 @@ export function DiscursiveView({ plan, refreshKey }: DiscursiveViewProps) {
     };
   }, [refreshKey, retryVersion]);
 
+  const responseDraftsRef = useRef(responseDrafts);
+  responseDraftsRef.current = responseDrafts;
+
   // Keep separate unfinished answers so switching prompts cannot lose or mix them.
   useEffect(() => {
-    const draft = selectedQuestionId ? responseDrafts[selectedQuestionId] : undefined;
+    const draft = selectedQuestionId ? responseDraftsRef.current[selectedQuestionId] : undefined;
     setResponse(draft?.response ?? "");
     setSelfAssessment(draft?.assessment ?? "partial");
     responseStartedAt.current = Date.now();
-  }, [selectedQuestionId, responseDrafts]);
+  }, [selectedQuestionId]);
 
   const updateResponseDraft = (nextResponse: string) => {
     setResponse(nextResponse);
@@ -113,6 +116,7 @@ export function DiscursiveView({ plan, refreshKey }: DiscursiveViewProps) {
 
   const handleCreate = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (isSaving) return;
     setFormError(null);
     setMessage(null);
     if (!statement.trim()) {
@@ -149,6 +153,7 @@ export function DiscursiveView({ plan, refreshKey }: DiscursiveViewProps) {
   };
 
   const handleAnswer = async () => {
+    if (isAnswering) return;
     if (!selectedQuestion || !response.trim()) {
       setError("Escreva uma resposta antes de salvar a tentativa.");
       return;
@@ -165,6 +170,7 @@ export function DiscursiveView({ plan, refreshKey }: DiscursiveViewProps) {
       });
       setQuestions((previous) => previous.map((question) => question.id === saved.question.id ? saved.question : question));
       setResponse("");
+      responseStartedAt.current = Date.now();
       setResponseDrafts((previous) => {
         const next = { ...previous };
         delete next[selectedQuestion.id];
@@ -179,6 +185,7 @@ export function DiscursiveView({ plan, refreshKey }: DiscursiveViewProps) {
   };
 
   const openNewForm = () => {
+    if (isFormOpen) return;
     setFormError(null);
     setMessage(null);
     setStatement("");
@@ -239,7 +246,7 @@ export function DiscursiveView({ plan, refreshKey }: DiscursiveViewProps) {
         <section className="grid content-start gap-3 rounded-2xl border border-line bg-card p-4 shadow-xs" aria-labelledby="discursive-list-title">
           <div className="flex items-center justify-between"><div><Eyebrow>Banco local</Eyebrow><h3 id="discursive-list-title" className="mt-1 font-heading text-lg font-bold text-ink">Questões abertas</h3></div>{isLoading && <span className="text-[11px] text-muted">Carregando...</span>}</div>
           {!isLoading && questions.length === 0 && <div className="rounded-xl border border-dashed border-line bg-paper/60 p-5 text-center"><p className="text-sm font-semibold text-ink">Nenhuma questão discursiva ainda.</p><p className="mt-1 text-xs text-muted">Use + Adicionar questão acima para cadastrar a primeira.</p></div>}
-          <div className="grid max-h-[620px] gap-2 overflow-y-auto pr-1">{questions.map((question) => <button key={question.id} type="button" onClick={() => setSelectedQuestionId(question.id)} className={`grid gap-2 rounded-xl border p-3 text-left transition-colors ${question.id === selectedQuestionId ? "border-amber-500/50 bg-amber-500/10" : "border-line bg-paper/60 hover:border-muted/60 hover:bg-paper"}`}><span className="line-clamp-2 text-sm font-bold text-ink">{question.statementMarkdown.split("\n")[0]}</span><span className="flex justify-between gap-2 text-[11px] text-muted"><span>{question.subjectName ?? "Sem assunto"}</span><span>{question.attemptsCount} {question.attemptsCount === 1 ? "tentativa" : "tentativas"}</span></span></button>)}</div>
+          <div className="grid max-h-[620px] gap-2 overflow-y-auto pr-1">{questions.map((question) => <button key={question.id} type="button" disabled={isAnswering} onClick={() => setSelectedQuestionId(question.id)} className={`grid gap-2 rounded-xl border p-3 text-left transition-colors ${question.id === selectedQuestionId ? "border-amber-500/50 bg-amber-500/10" : "border-line bg-paper/60 hover:border-muted/60 hover:bg-paper"}`}><span className="line-clamp-2 text-sm font-bold text-ink">{question.statementMarkdown.split("\n")[0]}</span><span className="flex justify-between gap-2 text-[11px] text-muted"><span>{question.subjectName ?? "Sem assunto"}</span><span>{question.attemptsCount} {question.attemptsCount === 1 ? "tentativa" : "tentativas"}</span></span></button>)}</div>
           {!isLoading && error && <button type="button" className={`${buttonSecondaryClass} w-full`} onClick={() => setRetryVersion((version) => version + 1)}>Tentar novamente</button>}
         </section>
 

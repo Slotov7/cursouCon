@@ -41,10 +41,12 @@ export function PdfReader({ material, onClose, onMaterialUpdated }: PdfReaderPro
   const [pageCount, setPageCount] = useState(0);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState<number[]>([]);
+  const [searchMatchIndex, setSearchMatchIndex] = useState(0);
   const [isSearching, setIsSearching] = useState(false);
   const [isExtracting, setIsExtracting] = useState(false);
   const [extractedText, setExtractedText] = useState("");
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const saveSeqRef = useRef(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -143,20 +145,58 @@ export function PdfReader({ material, onClose, onMaterialUpdated }: PdfReaderPro
     };
   }, [pageNumber, pdf, scale]);
 
+  useEffect(() => {
+    if (!pageCount) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (event.key === "ArrowLeft" || event.key === "PageUp") {
+        event.preventDefault();
+        changePage(pageNumber - 1);
+      } else if (event.key === "ArrowRight" || event.key === "PageDown") {
+        event.preventDefault();
+        changePage(pageNumber + 1);
+      } else if (event.key === "+" || event.key === "=") {
+        event.preventDefault();
+        setScale((currentScale) => Math.min(2.5, Number((currentScale + 0.1).toFixed(2))));
+      } else if (event.key === "-") {
+        event.preventDefault();
+        setScale((currentScale) => Math.max(0.7, Number((currentScale - 0.1).toFixed(2))));
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [pageCount, pageNumber]);
+
   const changePage = (requestedPage: number) => {
     if (!pageCount) return;
     const nextPage = clampPage(requestedPage, pageCount);
+    if (nextPage === pageNumber) {
+      setPageInput(nextPage.toString());
+      return;
+    }
     setPageNumber(nextPage);
     setPageInput(nextPage.toString());
-    if (nextPage === material.currentPage) return;
 
+    const seq = ++saveSeqRef.current;
     setPageSaveState("saving");
     updateMaterialPage({ materialId: material.id, page: nextPage })
       .then((updatedMaterial) => {
+        if (saveSeqRef.current !== seq) return;
         onMaterialUpdated(updatedMaterial);
         setPageSaveState("saved");
       })
       .catch((operationError: unknown) => {
+        if (saveSeqRef.current !== seq) return;
         setPageSaveState("idle");
         setError(`A página foi exibida, mas não foi salva. ${getDesktopErrorMessage(operationError)}`);
       });
@@ -180,6 +220,7 @@ export function PdfReader({ material, onClose, onMaterialUpdated }: PdfReaderPro
         if (text.includes(query)) matches.push(page);
       }
       setSearchResults(matches);
+      setSearchMatchIndex(0);
       if (matches[0]) changePage(matches[0]);
     } catch (operationError: unknown) {
       setError(`Não foi possível pesquisar este PDF. ${getDesktopErrorMessage(operationError)}`);
@@ -305,7 +346,44 @@ export function PdfReader({ material, onClose, onMaterialUpdated }: PdfReaderPro
               <button className={`${buttonSecondaryClass} min-h-9 px-3 text-xs`} type="button" onClick={() => void searchPdf()} disabled={isSearching}>
                 {isSearching ? "Buscando..." : "Buscar"}
               </button>
-              {searchQuery && !isSearching ? <span className="text-[11px] text-muted">{searchResults.length} página(s)</span> : null}
+              {searchQuery && !isSearching ? (
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] text-muted">
+                    {searchResults.length > 0
+                      ? `${searchMatchIndex + 1}/${searchResults.length} pág.`
+                      : "0 pág."}
+                  </span>
+                  {searchResults.length > 1 && (
+                    <>
+                      <button
+                        type="button"
+                        className={`${buttonSecondaryClass} min-h-8 px-2 text-xs`}
+                        aria-label="Resultado anterior no PDF"
+                        onClick={() => {
+                          const nextIndex =
+                            (searchMatchIndex - 1 + searchResults.length) % searchResults.length;
+                          setSearchMatchIndex(nextIndex);
+                          changePage(searchResults[nextIndex]);
+                        }}
+                      >
+                        ←
+                      </button>
+                      <button
+                        type="button"
+                        className={`${buttonSecondaryClass} min-h-8 px-2 text-xs`}
+                        aria-label="Próximo resultado no PDF"
+                        onClick={() => {
+                          const nextIndex = (searchMatchIndex + 1) % searchResults.length;
+                          setSearchMatchIndex(nextIndex);
+                          changePage(searchResults[nextIndex]);
+                        }}
+                      >
+                        →
+                      </button>
+                    </>
+                  )}
+                </div>
+              ) : null}
             </div>
             <span className="ml-auto text-xs text-muted" role="status" aria-live="polite">
               {isRendering ? "Renderizando..." : pageSaveState === "saving" ? "Salvando posição..." : pageSaveState === "saved" ? "Posição salva" : "Leitura local"}

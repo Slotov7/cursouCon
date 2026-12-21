@@ -18,11 +18,12 @@ type NotesPanelProps = {
   onNotesChanged?: (notes: NoteSummary[]) => void;
   contextMaterialId?: string | null;
   contextSubjectId?: string | null;
+  onDirtyChange?: (dirty: boolean) => void;
 };
 
 const feedbackClass = "rounded-[10px] border border-danger-line bg-danger-soft px-3.5 py-3 text-sm leading-relaxed text-danger";
 
-export function NotesPanel({ plan, materials, refreshKey, onNotesChanged, contextMaterialId, contextSubjectId }: NotesPanelProps) {
+export function NotesPanel({ plan, materials, refreshKey, onNotesChanged, contextMaterialId, contextSubjectId, onDirtyChange }: NotesPanelProps) {
   const [notes, setNotes] = useState<NoteSummary[]>([]);
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
   const [title, setTitle] = useState("");
@@ -62,6 +63,16 @@ export function NotesPanel({ plan, materials, refreshKey, onNotesChanged, contex
     };
   }, [onNotesChanged, refreshKey]);
 
+  useEffect(() => {
+    if (selectedNoteId && !notes.some((note) => note.id === selectedNoteId)) {
+      setSelectedNoteId(null);
+      setTitle("");
+      setContentMarkdown("");
+      setMaterialId(contextMaterialId ?? "");
+      setSubjectId(contextSubjectId ?? "");
+    }
+  }, [contextMaterialId, contextSubjectId, notes, selectedNoteId]);
+
   const visibleNotes = contextMaterialId || contextSubjectId
     ? notes.filter((note) =>
         (contextMaterialId && note.materialId === contextMaterialId) ||
@@ -75,6 +86,11 @@ export function NotesPanel({ plan, materials, refreshKey, onNotesChanged, contex
       materialId !== (selectedNote.materialId ?? "") || subjectId !== (selectedNote.subjectId ?? "")
     : Boolean(title.trim() || contentMarkdown.trim() ||
       materialId !== (contextMaterialId ?? "") || subjectId !== (contextSubjectId ?? ""));
+
+  useEffect(() => {
+    onDirtyChange?.(hasUnsavedChanges || isSaving);
+    return () => onDirtyChange?.(false);
+  }, [hasUnsavedChanges, isSaving, onDirtyChange]);
 
   const confirmDiscardChanges = () =>
     !hasUnsavedChanges || window.confirm("Descartar as alterações desta nota que ainda não foram salvas?");
@@ -122,7 +138,7 @@ export function NotesPanel({ plan, materials, refreshKey, onNotesChanged, contex
       setContentMarkdown(savedNote.contentMarkdown);
       setMaterialId(savedNote.materialId ?? "");
       setSubjectId(savedNote.subjectId ?? "");
-      setMessage("Nota salva neste material.");
+      setMessage(savedNote.materialId ? "Nota salva neste material." : "Nota salva em Anotações.");
     } catch (operationError: unknown) {
       setError(getDesktopErrorMessage(operationError));
     } finally {
@@ -159,6 +175,7 @@ export function NotesPanel({ plan, materials, refreshKey, onNotesChanged, contex
                 className={`rounded-[10px] px-3 py-3 text-left transition ${selectedNoteId === note.id ? "bg-paper-deep text-forest-ink" : "text-muted hover:bg-paper hover:text-ink"}`}
                 key={note.id}
                 type="button"
+                disabled={isSaving}
                 onClick={() => selectNote(note)}
               >
                 <strong className="block truncate text-sm">{note.title}</strong>
@@ -168,7 +185,15 @@ export function NotesPanel({ plan, materials, refreshKey, onNotesChanged, contex
           </div>
         </aside>
 
-        <div className="grid gap-4">
+        <div
+          className="grid gap-4"
+          onKeyDown={(event) => {
+            if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
+              event.preventDefault();
+              if (!isSaving && hasUnsavedChanges) void handleSave();
+            }
+          }}
+        >
           <div className="grid gap-4 sm:grid-cols-2">
             <label className={fieldClass} htmlFor="note-title">
               Título
@@ -196,9 +221,12 @@ export function NotesPanel({ plan, materials, refreshKey, onNotesChanged, contex
             <textarea className={`${textareaClass} min-h-[190px]`} id="note-content" value={contentMarkdown} placeholder="Escreva aqui o que você quer lembrar ou revisar depois." onChange={(event) => setContentMarkdown(event.target.value)} disabled={isSaving} rows={8} />
           </label>
 
-          <button className={`${buttonPrimaryClass} justify-self-start`} type="button" onClick={handleSave} disabled={isSaving}>
-            {isSaving ? "Salvando..." : "Salvar nota"}
-          </button>
+          <div className="flex flex-wrap items-center gap-3">
+            <button className={buttonPrimaryClass} type="button" onClick={handleSave} disabled={isSaving}>
+              {isSaving ? "Salvando..." : "Salvar nota"}
+            </button>
+            <span className="text-[11px] text-muted">Atalho: Ctrl+S</span>
+          </div>
         </div>
       </div>
     </section>

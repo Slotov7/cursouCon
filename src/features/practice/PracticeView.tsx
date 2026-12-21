@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   answerQuestion,
+  createFlashcard,
   createNotebook,
   createQuestion,
   exportQuestions,
@@ -18,6 +19,7 @@ import {
   setNotebookEntry,
 } from "../../shared/desktop/commands";
 import { ERROR_NOTEBOOK_ID } from "../../shared/desktop/contracts";
+import { dateKeyForTimezone } from "../../shared/date";
 import type {
   AnswerQuestionResult,
   CreateQuestionRequest,
@@ -54,6 +56,9 @@ import {
 type PracticeViewProps = {
   plan: StudyPlan | null;
   refreshKey: number;
+  timezone?: string;
+  openErrorNotebook?: boolean;
+  initialSubjectId?: string;
 };
 
 type StatusFilter = "all" | "flagged" | "unsolved" | "correct";
@@ -77,13 +82,26 @@ function formatQuestionContestRelation(type: QuestionContestRelationType): strin
   return QUESTION_CONTEST_RELATION_LABELS[type];
 }
 
-export function PracticeView({ plan, refreshKey }: PracticeViewProps) {
+export function PracticeView({ plan, refreshKey, timezone = "system", openErrorNotebook = false, initialSubjectId = "" }: PracticeViewProps) {
   const [questions, setQuestions] = useState<QuestionSummary[]>([]);
   const [manualContests, setManualContests] = useState<ManualContestSummary[]>([]);
   const [selectedQuestionId, setSelectedQuestionId] = useState<string | null>(null);
-  const [subjectFilter, setSubjectFilter] = useState("");
+  const [subjectFilter, setSubjectFilter] = useState(initialSubjectId);
   const [typeFilter, setTypeFilter] = useState<"" | QuestionType>("");
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>(openErrorNotebook ? "flagged" : "all");
+
+  useEffect(() => {
+    if (initialSubjectId) {
+      setSubjectFilter(initialSubjectId);
+    }
+  }, [initialSubjectId]);
+
+  useEffect(() => {
+    if (openErrorNotebook) {
+      setActiveNotebookId(ERROR_NOTEBOOK_ID);
+      setStatusFilter("flagged");
+    }
+  }, [openErrorNotebook]);
   const [searchQuery, setSearchQuery] = useState("");
   const [boardFilter, setBoardFilter] = useState("");
   const [yearFilter, setYearFilter] = useState("");
@@ -229,8 +247,32 @@ export function PracticeView({ plan, refreshKey }: PracticeViewProps) {
     });
   };
 
+  const handleAddToErrorNotebook = async (questionId: string) => {
+    setNotebookPendingQuestionId(questionId);
+    setError(null);
+    try {
+      await setNotebookEntry({
+        notebookId: ERROR_NOTEBOOK_ID,
+        questionId,
+        included: true,
+        reason: null,
+        observation: "Erro registrado durante a resolução; classificar a causa e revisar o conceito.",
+      });
+      const updatedNotebooks = await getNotebooks();
+      setNotebooks(updatedNotebooks);
+      if (activeNotebookId === ERROR_NOTEBOOK_ID) {
+        setNotebookEntries(await getNotebookEntries(ERROR_NOTEBOOK_ID));
+      }
+      setMessage("Questão adicionada ao Caderno de Erros para você revisar depois.");
+    } catch (operationError: unknown) {
+      setError(getDesktopErrorMessage(operationError));
+    } finally {
+      setNotebookPendingQuestionId(null);
+    }
+  };
+
   const loadQuestions = (offset = 0) => {
-    const queryVersion = offset === 0 ? ++queryVersionRef.current : queryVersionRef.current;
+    const queryVersion = ++queryVersionRef.current;
     setIsLoading(true);
     let cancelled = false;
     if (yearFilter && (!/^\d{4}$/.test(yearFilter) || Number(yearFilter) < 1900 || Number(yearFilter) > 2200)) {
@@ -827,6 +869,18 @@ export function PracticeView({ plan, refreshKey }: PracticeViewProps) {
             </button>}
           </div>
 
+          <div className="mb-3 flex flex-wrap gap-2" aria-label="Atalhos de prática">
+            <button type="button" className={buttonSecondaryClass} onClick={() => { setActiveNotebookId(ERROR_NOTEBOOK_ID); setStatusFilter("all"); setHistoryFilter("unanswered"); }}>Praticar inéditas</button>
+            <button type="button" className={buttonSecondaryClass} onClick={() => { setActiveNotebookId(ERROR_NOTEBOOK_ID); setStatusFilter("all"); setHistoryFilter("last_incorrect"); }}>Revisar última resposta errada</button>
+          </div>
+          {subjectFilter && <div className="mb-3 flex flex-wrap items-center gap-2 text-xs text-muted">
+            <span>Assunto: {plan?.subjects.find((subject) => subject.id === subjectFilter)?.name ?? "Selecionado"}</span>
+            <button type="button" className={buttonQuietClass} onClick={() => setSubjectFilter("")}>Limpar assunto</button>
+          </div>}
+          {(historyFilter === "unanswered" || historyFilter === "last_incorrect") && <div className="mb-3 flex flex-wrap items-center gap-2 text-xs text-muted">
+            <span>Filtro: {historyFilter === "unanswered" ? "questões inéditas" : "última resposta errada"}</span>
+            <button type="button" className={buttonQuietClass} onClick={() => setHistoryFilter("")}>Limpar histórico</button>
+          </div>}
           {(questions.length > 0 || hasActiveQuestionFilters) && <>
           <details className="mb-4 rounded-xl border border-line bg-paper px-3 py-2" open={isQuestionFiltersOpen}
             onToggle={(event) => setIsQuestionFiltersOpen((event.currentTarget as HTMLDetailsElement).open)}>
@@ -1001,6 +1055,9 @@ export function PracticeView({ plan, refreshKey }: PracticeViewProps) {
                         setYearFilter("");
                         setQuestionStatusFilter("active");
                         setHistoryFilter("");
+                        if (activeNotebook?.kind === "dynamic") {
+                          setActiveNotebookId(ERROR_NOTEBOOK_ID);
+                        }
                       }}
                       className="text-xs font-bold text-blue-600 hover:underline cursor-pointer"
                     >
@@ -1075,9 +1132,18 @@ export function PracticeView({ plan, refreshKey }: PracticeViewProps) {
             )}
           </div>
           {(hasMoreQuestions || resultsDirty) && (
-            <button type="button" className={`${buttonSecondaryClass} mt-3 w-full`} onClick={() => loadQuestions(resultsDirty ? 0 : questions.length)} disabled={isLoading}>
-              {isLoading ? "Carregando..." : resultsDirty ? "Atualizar resultados" : "Carregar mais questões"}
-            </button>
+            <div className="mt-3 grid gap-2">
+              {hasMoreQuestions && (
+                <button type="button" className={`${buttonSecondaryClass} w-full`} onClick={() => loadQuestions(questions.length)} disabled={isLoading}>
+                  {isLoading ? "Carregando..." : "Carregar mais questões"}
+                </button>
+              )}
+              {resultsDirty && (
+                <button type="button" className={`${buttonQuietClass} w-full text-xs`} onClick={() => loadQuestions(0)} disabled={isLoading}>
+                  Atualizar lista com filtros atuais
+                </button>
+              )}
+            </div>
           )}
         </section>
 
@@ -1087,6 +1153,7 @@ export function PracticeView({ plan, refreshKey }: PracticeViewProps) {
             <QuestionRunner
               key={selectedQuestion.id}
               question={selectedQuestion}
+              timezone={timezone}
               currentIndex={currentIndex >= 0 ? currentIndex + 1 : 1}
               totalCount={filteredQuestions.length}
               hasPrevious={hasPrevious}
@@ -1100,6 +1167,7 @@ export function PracticeView({ plan, refreshKey }: PracticeViewProps) {
                onSaveNotebookDetails={(reason, observation) =>
                  handleSaveNotebookDetails(selectedQuestion.id, reason, observation)
                }
+                onAddToErrorNotebook={() => handleAddToErrorNotebook(selectedQuestion.id)}
                onPrevious={handlePreviousQuestion}
                onNext={handleNextQuestion}
                onAnswered={handleQuestionAnswered}
@@ -1115,6 +1183,7 @@ export function PracticeView({ plan, refreshKey }: PracticeViewProps) {
 }
 
 type QuestionRunnerProps = {
+  timezone: string;
   question: QuestionSummary;
   currentIndex: number;
   totalCount: number;
@@ -1130,6 +1199,7 @@ type QuestionRunnerProps = {
     reason: QuestionNotebookReason | null,
     observation: string | null,
   ) => void | Promise<void>;
+  onAddToErrorNotebook: () => void | Promise<void>;
   onPrevious: () => void;
   onNext: () => void;
   onAnswered: (result: AnswerQuestionResult) => void;
@@ -1139,6 +1209,7 @@ type QuestionRunnerProps = {
 };
 
 function QuestionRunner({
+  timezone,
   question,
   currentIndex,
   totalCount,
@@ -1151,6 +1222,7 @@ function QuestionRunner({
   notebookEntry,
   onToggleNotebook,
   onSaveNotebookDetails,
+  onAddToErrorNotebook,
   onPrevious,
   onNext,
   onAnswered,
@@ -1160,6 +1232,7 @@ function QuestionRunner({
 }: QuestionRunnerProps) {
   const startedAtRef = useRef(Date.now());
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [eliminatedKeys, setEliminatedKeys] = useState<Set<string>>(() => new Set());
   const [confidence, setConfidence] = useState<QuestionConfidence>("certain");
   const [result, setResult] = useState<AnswerQuestionResult | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -1173,28 +1246,30 @@ function QuestionRunner({
   const [attachmentSources, setAttachmentSources] = useState<Record<string, string>>({});
   const [notebookReason, setNotebookReason] = useState<QuestionNotebookReason | null>(null);
   const [notebookObservation, setNotebookObservation] = useState("");
+  const [isCreatingErrorFlashcard, setIsCreatingErrorFlashcard] = useState(false);
+  const [errorFlashcardMessage, setErrorFlashcardMessage] = useState<string | null>(null);
 
   useEffect(() => {
     startedAtRef.current = Date.now();
     setSelectedKey(null);
+    setEliminatedKeys(new Set());
     setConfidence("certain");
     setResult(null);
     setRunnerError(null);
+    setErrorFlashcardMessage(null);
     setIsRevisionOpen(false);
+    setRevisionReason("");
+  }, [question.id]);
+
+  useEffect(() => {
     setRevisionStatus(question.status);
     setRevisionAnswerKey(question.answerKey ?? "");
-    setRevisionReason("");
+  }, [question.id, question.status, question.answerKey]);
+
+  useEffect(() => {
     setNotebookReason(notebookEntry?.reason ?? null);
     setNotebookObservation(notebookEntry?.observation ?? "");
-  }, [
-    question.id,
-    question.status,
-    question.answerKey,
-    notebookName,
-    notebookEntry?.notebookId,
-    notebookEntry?.reason,
-    notebookEntry?.observation,
-  ]);
+  }, [question.id, notebookName, notebookEntry?.notebookId, notebookEntry?.reason, notebookEntry?.observation]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1211,6 +1286,99 @@ function QuestionRunner({
       cancelled = true;
     };
   }, [question.id]);
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (event.key === "ArrowLeft" && hasPrevious) {
+        event.preventDefault();
+        onPrevious();
+        return;
+      }
+      if (event.key === "ArrowRight" && hasNext) {
+        event.preventDefault();
+        onNext();
+        return;
+      }
+      if (result || isSubmitting || question.status !== "active") return;
+
+      if (event.key === "Enter" && selectedKey) {
+        event.preventDefault();
+        void handleAnswer(selectedKey);
+        return;
+      }
+
+      const upper = event.key.toUpperCase();
+      const toggleEliminated = (key: string) => {
+        setEliminatedKeys((current) => {
+          const next = new Set(current);
+          if (next.has(key)) {
+            next.delete(key);
+          } else {
+            next.add(key);
+          }
+          return next;
+        });
+        setSelectedKey((current) => (current === key ? null : current));
+      };
+      if (question.questionType === "true_false") {
+        if (upper === "C") {
+          event.preventDefault();
+          if (event.shiftKey) {
+            toggleEliminated("true");
+          } else {
+            setEliminatedKeys((current) => {
+              if (!current.has("true")) return current;
+              const next = new Set(current);
+              next.delete("true");
+              return next;
+            });
+            setSelectedKey("true");
+          }
+        } else if (upper === "E") {
+          event.preventDefault();
+          if (event.shiftKey) {
+            toggleEliminated("false");
+          } else {
+            setEliminatedKeys((current) => {
+              if (!current.has("false")) return current;
+              const next = new Set(current);
+              next.delete("false");
+              return next;
+            });
+            setSelectedKey("false");
+          }
+        }
+      } else if (["A", "B", "C", "D", "E"].includes(upper)) {
+        if (question.options.some((option) => option.key.toUpperCase() === upper)) {
+          event.preventDefault();
+          if (event.shiftKey) {
+            toggleEliminated(upper);
+          } else {
+            setEliminatedKeys((current) => {
+              if (!current.has(upper)) return current;
+              const next = new Set(current);
+              next.delete(upper);
+              return next;
+            });
+            setSelectedKey(upper);
+          }
+        }
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [hasNext, hasPrevious, isSubmitting, onNext, onPrevious, question.options, question.questionType, question.status, result, selectedKey]);
 
   const handleRevise = async () => {
     const nextAnswerKey = revisionAnswerKey || null;
@@ -1246,7 +1414,7 @@ function QuestionRunner({
   };
 
   const handleAnswer = async (keyOverride?: string | null) => {
-    if (question.status !== "active") return;
+    if (question.status !== "active" || isSubmitting || result) return;
     const keyToSubmit = keyOverride !== undefined ? keyOverride : selectedKey;
     if (keyToSubmit === null) {
       setSelectedKey(null);
@@ -1267,6 +1435,41 @@ function QuestionRunner({
       setRunnerError(getDesktopErrorMessage(err));
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  const handleCreateErrorFlashcard = async () => {
+    if (
+      !result ||
+      (result.attempt.result !== "incorrect" && !(isCorrect && confidence !== "certain")) ||
+      isCreatingErrorFlashcard
+    ) return;
+    const answer = question.options.find((option) => option.key === result.attempt.answerKeyAtAttempt);
+    const answerLabel = result.attempt.answerKeyAtAttempt === "true"
+      ? "Certo"
+      : result.attempt.answerKeyAtAttempt === "false"
+        ? "Errado"
+        : answer
+          ? `${answer.key}: ${answer.text}`
+          : formatAnswerKey(result.attempt.answerKeyAtAttempt);
+    setIsCreatingErrorFlashcard(true);
+    setRunnerError(null);
+    setErrorFlashcardMessage(null);
+    try {
+      await createFlashcard({
+        front: question.statementMarkdown,
+        back: [
+          `Gabarito: ${answerLabel}`,
+          question.explanationMarkdown?.trim(),
+        ].filter(Boolean).join("\n\n"),
+        subjectId: question.subjectId,
+        today: dateKeyForTimezone(timezone),
+      });
+      setErrorFlashcardMessage("Cartão criado e vinculado ao assunto; ele entrará na fila de revisão.");
+    } catch (operationError: unknown) {
+      setRunnerError(getDesktopErrorMessage(operationError));
+    } finally {
+      setIsCreatingErrorFlashcard(false);
     }
   };
 
@@ -1299,6 +1502,7 @@ function QuestionRunner({
   const handleRetry = () => {
     startedAtRef.current = Date.now();
     setSelectedKey(null);
+    setEliminatedKeys(new Set());
     setConfidence("certain");
     setResult(null);
     setRunnerError(null);
@@ -1398,9 +1602,9 @@ function QuestionRunner({
 
         {question.revisionCount > 0 && question.attemptsCount > 0 && (
           <p className="text-[11px] text-muted">
-            Primeira tentativa: <strong className="text-ink">{formatAnswerKey(question.firstAttemptResult)}</strong>
+            Primeira tentativa: <strong className="text-ink">{formatAttemptResult(question.firstAttemptResult)}</strong>
             {question.firstAttemptCurrentResult !== question.firstAttemptResult && (
-              <>; com o gabarito atual: <strong className="text-ink">{formatAnswerKey(question.firstAttemptCurrentResult)}</strong></>
+              <>; com o gabarito atual: <strong className="text-ink">{formatAttemptResult(question.firstAttemptCurrentResult)}</strong></>
             )}
           </p>
         )}
@@ -1618,6 +1822,7 @@ function QuestionRunner({
       <div className="grid gap-2.5 pt-2">
         {question.options.map((option) => {
           const isSelected = selectedKey === option.key;
+          const isEliminated = !result && eliminatedKeys.has(option.key);
           const isCorrectKey = answerKeyAtAttempt !== null && option.key === answerKeyAtAttempt;
           const displayKey =
             option.key === "true" ? "C" : option.key === "false" ? "E" : option.key;
@@ -1640,31 +1845,73 @@ function QuestionRunner({
           } else if (isSelected) {
             optionStyle =
               "border-blue-600 bg-blue-600/10 text-blue-950 dark:text-blue-200 font-bold ring-2 ring-blue-600/30 shadow-xs";
+          } else if (isEliminated) {
+            optionStyle =
+              "border-dashed border-line bg-paper/40 text-muted opacity-60";
           }
 
           return (
-            <button
-              key={option.key}
-              type="button"
-              onClick={() => !result && question.status === "active" && setSelectedKey(option.key)}
-              disabled={!!result || question.status !== "active"}
-              className={`flex items-start gap-3.5 rounded-2xl border p-4 text-left text-xs transition-all duration-150 ease-out cursor-pointer active:scale-[0.99] ${optionStyle}`}
-            >
-              <span
-                className={`flex size-6.5 shrink-0 items-center justify-center rounded-xl font-mono text-xs font-bold transition-transform ${
-                  isSelected
-                    ? "bg-blue-600 text-white shadow-xs scale-105"
-                    : result && isCorrectKey
-                    ? "bg-emerald-600 text-white shadow-xs"
-                    : "bg-paper-deep text-muted border border-line"
-                }`}
+            <div key={option.key} className="flex items-stretch gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  if (result || question.status !== "active") return;
+                  setEliminatedKeys((current) => {
+                    if (!current.has(option.key)) return current;
+                    const next = new Set(current);
+                    next.delete(option.key);
+                    return next;
+                  });
+                  setSelectedKey(option.key);
+                }}
+                disabled={!!result || question.status !== "active"}
+                className={`flex flex-1 items-start gap-3.5 rounded-2xl border p-4 text-left text-xs transition-all duration-150 ease-out cursor-pointer active:scale-[0.99] ${optionStyle}`}
               >
-                {displayKey}
-              </span>
-                <span className="flex-1 leading-relaxed text-pretty text-[13px]">
+                <span
+                  className={`flex size-6.5 shrink-0 items-center justify-center rounded-xl font-mono text-xs font-bold transition-transform ${
+                    isSelected
+                      ? "bg-blue-600 text-white shadow-xs scale-105"
+                      : result && isCorrectKey
+                      ? "bg-emerald-600 text-white shadow-xs"
+                      : "bg-paper-deep text-muted border border-line"
+                  }`}
+                >
+                  {displayKey}
+                </span>
+                <span className={`flex-1 leading-relaxed text-pretty text-[13px] ${isEliminated ? "line-through" : ""}`}>
                   {option.text}
                 </span>
-            </button>
+              </button>
+              {!result && question.status === "active" && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEliminatedKeys((current) => {
+                      const next = new Set(current);
+                      if (next.has(option.key)) {
+                        next.delete(option.key);
+                      } else {
+                        next.add(option.key);
+                      }
+                      return next;
+                    });
+                    if (selectedKey === option.key) {
+                      setSelectedKey(null);
+                    }
+                  }}
+                  aria-pressed={isEliminated}
+                  aria-label={`${isEliminated ? "Restaurar" : "Descartar"} alternativa ${displayKey}`}
+                  title={`${isEliminated ? "Restaurar" : "Riscar / descartar"} alternativa ${displayKey} (Shift + ${displayKey})`}
+                  className={`shrink-0 rounded-xl border px-2.5 text-xs font-semibold transition cursor-pointer ${
+                    isEliminated
+                      ? "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+                      : "border-line bg-paper/60 text-muted hover:border-muted hover:text-ink"
+                  }`}
+                >
+                  ✂
+                </button>
+              )}
+            </div>
           );
         })}
       </div>
@@ -1746,6 +1993,9 @@ function QuestionRunner({
             >
               {isSubmitting ? "Gravando resposta..." : "Responder Questão"}
             </button>
+            <p className="w-full text-[11px] text-muted">
+              Atalhos: {question.questionType === "true_false" ? "C/E" : "A–E"} marcar · Shift+letra riscar (✂) · Enter responder · ←/→ navegar
+            </p>
           </div>
         ) : (
           <div className="grid gap-3 w-full">
@@ -1789,6 +2039,46 @@ function QuestionRunner({
 
             {/* Post-answer actions: Retry and Next */}
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              {(result.attempt.result === "incorrect" ||
+                (isCorrect && confidence !== "certain")) && (
+                <div className="grid w-full gap-2 rounded-xl border border-amber-500/25 bg-amber-500/5 p-3 sm:grid-cols-2">
+                  <div className="sm:col-span-2">
+                    <p className="text-xs font-bold text-ink">
+                      {result.attempt.result === "incorrect" ? "Transforme o erro em revisão" : "Acertou com dúvida ou chute"}
+                    </p>
+                    <p className="mt-1 text-[11px] text-muted">
+                      {result.attempt.result === "incorrect"
+                        ? "Guarde a questão no Caderno de Erros e, se ajudar, crie um cartão com o gabarito e a explicação."
+                        : "Mesmo com acerto, vale registrar o ponto incerto para revisar depois."}
+                    </p>
+                  </div>
+                  {result.attempt.result === "incorrect" && (
+                    <button
+                      type="button"
+                      onClick={() => void onAddToErrorNotebook()}
+                      disabled={isNotebookPending}
+                      className={`${buttonSecondaryClass} text-xs`}
+                    >
+                      {isNotebookPending ? "Salvando..." : "Adicionar ao Caderno de Erros"}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void handleCreateErrorFlashcard()}
+                    disabled={isCreatingErrorFlashcard || errorFlashcardMessage !== null}
+                    className={`${buttonSecondaryClass} text-xs`}
+                  >
+                    {isCreatingErrorFlashcard
+                      ? "Criando cartão..."
+                      : errorFlashcardMessage
+                        ? "Cartão criado"
+                      : result.attempt.result === "incorrect"
+                        ? "Criar flashcard deste erro"
+                        : "Criar cartão de revisão"}
+                  </button>
+                  {errorFlashcardMessage && <p className="text-xs text-emerald-700 sm:col-span-2" role="status">{errorFlashcardMessage}</p>}
+                </div>
+              )}
               <button
                 type="button"
                 onClick={handleRetry}
@@ -1855,6 +2145,14 @@ function QuestionEditor({
   const [formError, setFormError] = useState<string | null>(null);
 
   const handleSave = async () => {
+    if (isSubmitting) return;
+    if (year.trim()) {
+      const parsedYear = Number(year);
+      if (!Number.isInteger(parsedYear) || parsedYear < 1900 || parsedYear > 2200) {
+        setFormError("Informe um ano válido entre 1900 e 2200.");
+        return;
+      }
+    }
     if (!statement.trim()) {
       setFormError("Informe o enunciado da questão.");
       return;
@@ -2165,4 +2463,12 @@ function QuestionEditor({
       </section>
     </div>
   );
+}
+
+function formatAttemptResult(value: string | null): string {
+  if (value === "correct") return "Acerto";
+  if (value === "incorrect") return "Erro";
+  if (value === "blank") return "Em branco";
+  if (value === "pending") return "Gabarito pendente";
+  return "Não informado";
 }

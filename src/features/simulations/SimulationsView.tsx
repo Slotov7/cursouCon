@@ -127,7 +127,6 @@ export function SimulationsView({ plan, refreshKey, timezone, onOpenQuestions, o
             ? currentId
             : loadedSimulations[0]?.id ?? null,
         );
-        setError(null);
       })
       .catch((operationError: unknown) => {
         if (!cancelled) setError(getDesktopErrorMessage(operationError));
@@ -140,6 +139,10 @@ export function SimulationsView({ plan, refreshKey, timezone, onOpenQuestions, o
       cancelled = true;
     };
   }, [refreshKey, retryVersion]);
+
+  useEffect(() => {
+    setCurrentQuestionIndex(0);
+  }, [selectedSimulationId]);
 
   useEffect(() => {
     if (!selectedSimulationId) {
@@ -157,7 +160,11 @@ export function SimulationsView({ plan, refreshKey, timezone, onOpenQuestions, o
         if (cancelled) return;
         setDetail(loadedDetail);
         setResult(loadedResult);
-        setCurrentQuestionIndex(0);
+        setCurrentQuestionIndex((current) =>
+          loadedDetail.questions.length > 0
+            ? Math.min(current, loadedDetail.questions.length - 1)
+            : 0,
+        );
         setError(null);
       })
       .catch((operationError: unknown) => {
@@ -344,6 +351,7 @@ export function SimulationsView({ plan, refreshKey, timezone, onOpenQuestions, o
         scheduledFor: dateKeyForTimezone(timezone),
       });
       setRecoveryAddedSubjectIds((previous) => new Set(previous).add(recoveryKey));
+      onDataChanged();
       setMessage("Estudo de revisão adicionado a Hoje.");
     } catch (operationError: unknown) {
       setError(getDesktopErrorMessage(operationError));
@@ -540,6 +548,7 @@ export function SimulationsView({ plan, refreshKey, timezone, onOpenQuestions, o
                 <button
                   key={simulation.id}
                   type="button"
+                  disabled={busyAction !== null}
                   onClick={() => setSelectedSimulationId(simulation.id)}
                   className={`grid gap-2 rounded-xl border p-3 text-left transition-colors ${isSelected ? "border-blue-500/50 bg-blue-500/10" : "border-line bg-paper/60 hover:border-muted/60 hover:bg-paper"}`}
                   aria-current={isSelected ? "true" : undefined}
@@ -623,7 +632,7 @@ function SimulationRunner({
   const canAnswer = simulation.status === "in_progress";
   const canPause = canAnswer && simulation.mode === "training";
   const canFinish = simulation.status === "in_progress" || simulation.status === "paused";
-  const remainingSeconds = simulation.mode === "exam" && simulation.status === "in_progress" && simulation.endsAt
+  const remainingSeconds = simulation.status === "in_progress" && simulation.endsAt
     ? Math.ceil((parseStoredTimestamp(simulation.endsAt).getTime() - clockNow) / 1000)
     : null;
 
@@ -694,6 +703,7 @@ function SimulationRunner({
                 <button
                   key={question.questionId}
                   type="button"
+                  disabled={busyAction !== null}
                   onClick={() => onSelectQuestion(index)}
                   className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-left text-xs transition-colors ${isCurrent ? "border-blue-500/50 bg-blue-500/10 text-blue-700" : "border-transparent text-muted hover:border-line hover:bg-paper"}`}
                   aria-current={isCurrent ? "step" : undefined}
@@ -713,7 +723,7 @@ function SimulationRunner({
               index={currentQuestionIndex}
               total={detail.questions.length}
               canAnswer={canAnswer}
-              isSaving={busyAction === `answer:${currentQuestion.questionId}`}
+              isSaving={busyAction !== null}
               onSelectAnswer={onSelectAnswer}
               onSelectQuestion={onSelectQuestion}
             />
@@ -780,8 +790,8 @@ function QuestionPanel({
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4 text-xs text-muted">
         <span>{canAnswer ? "Clique em uma alternativa para salvar a resposta." : isFinished ? "Gabarito liberado após a finalização." : "Comece o simulado para responder."}</span>
         <div className="flex gap-2">
-          <button type="button" className={buttonQuietClass} onClick={() => onSelectQuestion(Math.max(0, index - 1))} disabled={index === 0}>Anterior</button>
-          <button type="button" className={buttonSecondaryClass} onClick={() => onSelectQuestion(Math.min(total - 1, index + 1))} disabled={index >= total - 1}>Próxima</button>
+          <button type="button" className={buttonQuietClass} onClick={() => onSelectQuestion(Math.max(0, index - 1))} disabled={isSaving || index === 0}>Anterior</button>
+          <button type="button" className={buttonSecondaryClass} onClick={() => onSelectQuestion(Math.min(total - 1, index + 1))} disabled={isSaving || index >= total - 1}>Próxima</button>
         </div>
       </div>
       {isFinished && question.explanationMarkdown && (
@@ -881,7 +891,7 @@ function InlineNotice({
 }
 
 function formatDateTime(value: string): string {
-  const date = new Date(value);
+  const date = parseStoredTimestamp(value);
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString("pt-BR");
 }
 

@@ -36,34 +36,83 @@ export function FlashcardsView({ plan, timezone }: { plan: StudyPlan | null; tim
   const [legacyCount, setLegacyCount] = useState(() => legacyCards().length);
   const [offset, setOffset] = useState(0);
   const [hasMore, setHasMore] = useState(false);
-  const operationId = useRef<string | null>(null);
+  const operationId = useRef<{ cardId: string; rating: Rating; id: string } | null>(null);
+  const loadVersionRef = useRef(0);
   const today = dateKeyForTimezone(timezone);
 
   const load = async (nextOffset = 0) => {
+    const version = ++loadVersionRef.current;
     setLoading(true);
     try {
       const result = await getFlashcards(today, nextOffset);
+      if (loadVersionRef.current !== version) return;
       setCards((previous) => nextOffset === 0 ? result : [...previous, ...result]);
       setOffset(nextOffset);
       setHasMore(result.length === 100);
       setError(null);
     } catch (failure: unknown) {
+      if (loadVersionRef.current !== version) return;
       setError(getDesktopErrorMessage(failure));
-    } finally { setLoading(false); }
+    } finally {
+      if (loadVersionRef.current === version) setLoading(false);
+    }
   };
 
   useEffect(() => { void load(); }, [today]);
 
   const due = cards.find((card) => card.dueDate <= today);
   const dueCount = cards.filter((card) => card.dueDate <= today).length;
+  const dueSubjectName = due?.subjectId
+    ? plan?.subjects.find((subject) => subject.id === due.subjectId)?.name ?? null
+    : null;
 
-  const create = async () => {
+  useEffect(() => {
+    if (!due || busy || isCreateFormOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (!showBack && (event.key === " " || event.key === "Enter")) {
+        event.preventDefault();
+        setShowBack(true);
+        return;
+      }
+      if (showBack) {
+        const ratings: Record<string, Rating> = {
+          "1": "again",
+          "2": "hard",
+          "3": "good",
+          "4": "easy",
+        };
+        const chosen = ratings[event.key];
+        if (chosen) {
+          event.preventDefault();
+          void rate(chosen);
+        }
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [busy, due, isCreateFormOpen, showBack, today]);
+
+  const create = async (keepOpen = false) => {
     if (!front.trim() || !back.trim() || busy) return;
     setBusy(true); setError(null); setMessage(null);
     try {
       await createFlashcard({ front: front.trim(), back: back.trim(), subjectId: subjectId || null, today });
-      setFront(""); setBack(""); setSubjectId("");
-      setIsCreateFormOpen(false);
+      setFront(""); setBack("");
+      if (!keepOpen) {
+        setSubjectId("");
+        setIsCreateFormOpen(false);
+      }
       setMessage("Cartão salvo em Cartões de revisão. Ele aparecerá na fila de revisão quando estiver na hora.");
       await load();
     } catch (failure: unknown) { setError(getDesktopErrorMessage(failure)); }
@@ -73,9 +122,15 @@ export function FlashcardsView({ plan, timezone }: { plan: StudyPlan | null; tim
   const rate = async (rating: Rating) => {
     if (!due || busy) return;
     setBusy(true); setError(null);
-    operationId.current ??= crypto.randomUUID();
+    if (
+      !operationId.current ||
+      operationId.current.cardId !== due.id ||
+      operationId.current.rating !== rating
+    ) {
+      operationId.current = { cardId: due.id, rating, id: crypto.randomUUID() };
+    }
     try {
-      await reviewFlashcard({ id: due.id, rating, today, operationId: operationId.current });
+      await reviewFlashcard({ id: due.id, rating, today, operationId: operationId.current.id });
       operationId.current = null;
       setShowBack(false);
       setMessage("Avaliação salva no histórico de Cartões de revisão.");
@@ -141,18 +196,46 @@ export function FlashcardsView({ plan, timezone }: { plan: StudyPlan | null; tim
           {plan?.subjects.map((subject) => <option key={subject.id} value={subject.id}>{subject.name}</option>)}
         </select>
       </label>
-      <button type="button" className={`${buttonPrimaryClass} justify-self-start`} onClick={() => void create()} disabled={busy || !front.trim() || !back.trim()}>{busy ? "Salvando..." : "Salvar cartão"}</button>
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" className={buttonPrimaryClass} onClick={() => void create(false)} disabled={busy || !front.trim() || !back.trim()}>{busy ? "Salvando..." : "Salvar cartão"}</button>
+        <button type="button" className={buttonSecondaryClass} onClick={() => void create(true)} disabled={busy || !front.trim() || !back.trim()}>Salvar e criar outro</button>
+      </div>
     </section>}
     {loading && cards.length === 0 ? null : due ?
       <section className="mx-auto grid w-full max-w-2xl gap-5 rounded-2xl border border-line bg-card p-6 text-center shadow-xs" aria-label="Cartão de revisão">
-        <span className="text-xs font-bold uppercase text-muted">Tente lembrar a resposta antes de revelar</span>
-        <button type="button" className="grid min-h-48 place-items-center rounded-2xl border border-line bg-paper p-8 text-left text-ink" onClick={() => setShowBack((visible) => !visible)}>{showBack ? due.back : due.front}</button>
-        {!showBack ? <button type="button" className={`${buttonPrimaryClass} justify-self-center`} onClick={() => setShowBack(true)}>Mostrar resposta</button> :
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className={`rounded-full px-2.5 py-1 text-[11px] font-bold uppercase tracking-wider ${showBack ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300" : "bg-blue-500/15 text-blue-700 dark:text-blue-300"}`}>
+              {showBack ? "Verso · Resposta" : "Frente · Pergunta"}
+            </span>
+            {dueSubjectName && (
+              <span className="rounded-full border border-line bg-paper px-2.5 py-1 text-[11px] font-medium text-muted">
+                {dueSubjectName}
+              </span>
+            )}
+          </div>
+          <span className="font-mono text-[11px] font-semibold text-muted">
+            {dueCount} {dueCount === 1 ? "restante" : "restantes"}
+          </span>
+        </div>
+        <button
+          type="button"
+          className="grid min-h-48 place-items-center rounded-2xl border border-line bg-paper p-8 text-left text-ink whitespace-pre-wrap break-words leading-relaxed"
+          onClick={() => setShowBack((visible) => !visible)}
+        >
+          <span className="w-full">{showBack ? due.back : due.front}</span>
+        </button>
+        {!showBack ? (
+          <div className="grid justify-items-center gap-2">
+            <button type="button" className={buttonPrimaryClass} onClick={() => setShowBack(true)}>Mostrar resposta</button>
+            <span className="text-[11px] text-muted">Atalho: Espaço ou Enter</span>
+          </div>
+        ) :
           <div className="grid gap-2 sm:grid-cols-4">
-            <p className="text-xs leading-relaxed text-muted sm:col-span-4">Escolha como foi lembrar. Isso define quando o cartão volta para revisão.</p>
+            <p className="text-xs leading-relaxed text-muted sm:col-span-4">Escolha como foi lembrar (atalhos 1 a 4). Isso define quando o cartão volta para revisão.</p>
             {(["again", "hard", "good", "easy"] as const).map((rating, index) =>
-            <button key={rating} type="button" className={buttonSecondaryClass} disabled={busy} onClick={() => void rate(rating)}>{["Novamente", "Difícil", "Bom", "Fácil"][index]}</button>)}</div>}
+            <button key={rating} type="button" className={buttonSecondaryClass} disabled={busy} onClick={() => void rate(rating)}>{`${index + 1} · ${["Novamente", "Difícil", "Bom", "Fácil"][index]}`}</button>)}</div>}
       </section> : cards.length > 0 ? <p className="rounded-xl border border-line bg-card p-5 text-sm text-muted">Nenhuma revisão pendente agora.</p> : null}
-    {hasMore && <button type="button" className={buttonSecondaryClass} disabled={loading} onClick={() => void load(offset + 100)}>Carregar mais cartões</button>}
+    {hasMore && <button type="button" className={buttonSecondaryClass} disabled={loading || busy} onClick={() => void load(offset + 100)}>Carregar mais cartões</button>}
   </div>;
 }

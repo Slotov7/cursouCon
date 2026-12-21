@@ -53,7 +53,7 @@ export function PdfQuestionImport({ plan, onSaved, onClose }: {
 
   const importAndExtractPdf = async () => {
     if (busy) return;
-    setBusy(true); setError(null);
+    setBusy(true); setError(null); setAnswerSheet("");
     try {
       const sourcePath = await pickPdfFile();
       if (!sourcePath) return;
@@ -113,6 +113,13 @@ export function PdfQuestionImport({ plan, onSaved, onClose }: {
     }
     if (questions.some((item) => item.questionType === "multiple_choice" && (item.options.length < 2 || item.options.length > 5))) {
       setError("Revise as alternativas: múltipla escolha precisa de 2 a 5 alternativas A–E. Nenhuma questão foi salva.");
+      return;
+    }
+    const duplicatedOptions = questions.findIndex(
+      (item) => new Set(item.options.map((option) => option.key)).size !== item.options.length,
+    );
+    if (duplicatedOptions >= 0) {
+      setError(`A questão ${selected[duplicatedOptions].number} tem letras de alternativa repetidas. Revise antes de salvar.`);
       return;
     }
     const invalidAnswer = questions.findIndex((question) => question.answerKey &&
