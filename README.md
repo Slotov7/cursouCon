@@ -22,10 +22,17 @@ O primeiro protótipo vertical implementa:
 - migrações SQLite versionadas para preparações, assuntos, tarefas, sessões, estudo manual, correções de duração, materiais, links, etiquetas, notas, questões, tentativas, hashes de importação, Caderno de Erros, concursos manuais e planejamento;
 - migrações SQLite 032/033 para discursivas e simulados, com respostas abertas, rubricas, autoavaliação, snapshots de questões, pausa, tempo, pesos, penalidades e diagnósticos;
 - migração SQLite 034 para oportunidades online, histórico de alterações, favoritos e estado da fonte;
+- migração SQLite 036 para perfil de interesse do espaço (áreas, especialidades de TI, formação e locais desejados);
+- migração SQLite 037 para rastreabilidade de assuntos reaproveitados entre preparações (`shared_from_subject_id`);
 - cadastro persistente de preparações com banca opcional, troca transacional da preparação principal e árvore inicial de disciplinas/assuntos;
 - criação, edição, movimentação, ordenação e arquivamento de assuntos em árvore, mantendo tarefas e sessões históricas;
 - estado de estudo independente de domínio e cálculo da cobertura por preparação;
 - disponibilidade semanal, prioridades por assunto, reserva de revisão e ciclo local editável em blocos de 30 minutos;
+- visão alternativa de agenda semanal no Plano projetando os mesmos blocos do ciclo nos dias úteis sem contagem dupla de compromissos;
+- extração assistida de estrutura de edital (a partir de PDF importado ou texto colado) em rascunho editável no Plano, aplicando alterações somente após confirmação;
+- reaproveitamento de assuntos entre preparações no Plano, vinculando automaticamente as mesmas questões e materiais sem duplicar tentativas nem arquivos e preservando cobertura independente por preparação;
+- comparação entre editais de preparações no Plano, destacando inclusões, remoções e correspondências sugeridas para conferência;
+- prévia no Plano para sugerir prioridade máxima aos assuntos de maior peso cadastrado, com revisão no formulário e salvamento explícito;
 - documento de referência, regras em Markdown e pesos oficiais editáveis por preparação, separados da prioridade de estudo;
 - classificação explícita do documento da preparação como referência pré-edital ou edital vigente confirmado;
 - preferências de tema, contraste, movimento, fuso do plano diário/revisões e visibilidade do painel de gamificação salvas no computador, fora das revisões portáteis;
@@ -37,10 +44,16 @@ O primeiro protótipo vertical implementa:
 - retenção opcional no backup manual (em branco não remove nada), com destino, limite e histórico das últimas execuções salvos neste computador fora da pasta portátil; somente backups íntegros do mesmo espaço e já registrados no histórico são candidatos à limpeza após criar a nova cópia, e falhas na limpeza aparecem como aviso;
 - criação de tarefas para uma data com material opcional importado ou link, e plano diário local;
 - material e notas do assunto/tarefa acessíveis em Hoje, com leitor PDF e página salva entre aberturas;
+- atalho no contexto da tarefa para questões do assunto e filtros rápidos em Questões para inéditas ou última resposta errada;
 - sugestão explícita da próxima ação do ciclo em Hoje, com criação transacional de tarefa e avanço idempotente;
 - cadastro, edição, acompanhamento de situação e favoritos de concursos manuais no SQLite local;
 - edital em PDF importado e vinculado ao concurso manual, com cópia offline independente do arquivo original;
 - reagendamento, pulo e conclusão parcial de tarefas sem apagar seus registros;
+- proposta revisável para adaptar os estudos de hoje a menos tempo, mantendo a ordem e reagendando tarefas pendentes somente após confirmação;
+- destaque de revisões vencidas em Hoje, com atalho direto para a fila;
+- painel em Hoje com revisões de assunto, cartões vencidos e acesso ao Caderno de Erros; o total de cartões é apresentado como “100 ou mais” quando a primeira página está cheia;
+- sugestão opcional em Hoje para praticar o assunto da preparação principal com menor taxa inferior a 70% em pelo menos 10 primeiras tentativas corrigidas; a justificativa é exibida e o plano não é alterado;
+- aviso opcional de reta final quando há prova em até 30 dias e pesos cadastrados, com maior peso, vigência do documento e disponibilidade diária estimada; o plano permanece sob controle do usuário;
 - importação de materiais para `blobs/<sha256>`, registro de links externos, deduplicação e vínculos opcionais a vários assuntos;
 - PDFs abertos no leitor integrado e outros formatos encaminhados ao aplicativo padrão do sistema;
 - etiquetas de materiais persistidas localmente, com busca e edição na biblioteca;
@@ -58,6 +71,7 @@ O primeiro protótipo vertical implementa:
 - cadastro manual de questões de múltipla escolha e certo/errado;
 - cadastro separado de questões discursivas e estudos de caso, com resposta, referência, rubrica e autoavaliação fora da nota objetiva;
 - filtros paginados no SQLite por assunto, formato, banca, ano, situação, histórico de resolução e busca textual, com resolução offline e tentativas imutáveis;
+- após uma resposta errada, atalho para guardar a questão no Caderno de Erros e criar flashcard vinculado ao assunto com gabarito e comentário; acertos marcados como dúvida/chute também podem virar flashcard;
 - registro de lotes de questões resolvidos fora do app, com indicadores separados de primeiras tentativas e repetições, sem XP adicional;
 - núcleo e ponte IPC para importação JSON versionada de questões, com prévia, diagnóstico de inválidas/duplicadas e gravação transacional;
 - núcleo e ponte IPC para exportação das questões ativas em pacotes locais de `exports/`, preservando referências e hashes de anexos;
@@ -67,9 +81,14 @@ O primeiro protótipo vertical implementa:
 - criação de cadernos manuais e vínculo persistente de questões a múltiplos cadernos;
 - criação de cadernos dinâmicos por estado da tentativa, matéria e formato;
 - tela Evolução com métricas locais, histórico recente e sequência nos dias com tarefas planejadas;
+- desempenho de questões por assunto em Evolução, separando primeiras tentativas, acertos com dúvida ou chute e repetições; lotes externos permanecem separados;
+- resumo dos últimos sete dias em Evolução, com sessões concluídas, primeiras tentativas objetivas e revisões de assunto concluídas, calculado pelas datas UTC dos registros;
+- conquistas permanentes e missões semanais em Evolução (quando a gamificação está ativa), com regras visíveis e concessão única de XP por marco via `xp_events`;
 - telas Hoje, Plano, Discursivas, Simulados e Explorar, com navegação inicial sem criar dados fictícios;
 - alertas locais para favoritos com prazos próximos, calculados no fuso configurado e marcados como incompletos quando o edital não informa horário;
 - consulta explícita ao Ache Concursos com cache local, origem, última consulta, evidência da situação, filtros estruturados, download sob demanda de editais, conversão revisável em preparação e preservação do cache quando a fonte falha;
+- perfil de interesse em Explorar salvo no SQLite do espaço, com áreas, as sete especialidades de TI (desenvolvimento, dados, segurança, redes, infraestrutura, suporte e governança), formação e locais desejados, com filtro rápido nas oportunidades online;
+- comparação de oportunidades em Explorar por perfil de interesse e conteúdo comum com os assuntos cadastrados, explicitando requisitos ainda não conferidos;
 - interface responsiva estilizada com Tailwind CSS 4 e tokens visuais locais.
 
 Leitura integrada de PDFs com retomada de página, notas Markdown, questões manuais, discursivas, simulados, tentativas, cadernos locais, cadastro manual e consulta online de concursos, revisões de conteúdo, cobertura do edital e sequência de estudo já estão disponíveis. A cobertura usa como denominador todas as disciplinas e assuntos ativos cadastrados; só “Teoria concluída” soma ao numerador e não indica domínio. A sequência considera como planejadas as datas com tarefas não puladas; datas sem tarefas não interrompem o cálculo. A consulta online é manual, usa a fonte aprovada Ache Concursos e mantém os dados coletados no SQLite local; a situação deve ser confirmada no edital oficial.
