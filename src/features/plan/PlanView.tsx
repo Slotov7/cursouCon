@@ -25,6 +25,9 @@ import type {
   SubjectSummary,
 } from "../../shared/desktop/contracts";
 import { StudyCyclePanel } from "./StudyCyclePanel";
+import { NoticeStructureExtractor } from "./NoticeStructureExtractor";
+import { SubjectReusePanel } from "./SubjectReusePanel";
+import { NoticeComparisonPanel } from "./NoticeComparisonPanel";
 import { dateKeyForTimezone } from "../../shared/date";
 import {
   buttonOutlineLightClass,
@@ -200,6 +203,14 @@ export function PlanView({
     };
   }, []);
 
+  const examConfigSignature = [
+    selectedPreparation?.id ?? "",
+    selectedPreparation?.referenceMaterialId ?? "",
+    selectedPreparation?.referenceDocumentStatus ?? "reference",
+    selectedPreparation?.examRulesMarkdown ?? "",
+    ...subjects.map((subject) => `${subject.id}:${subject.examWeight ?? ""}`),
+  ].join("|");
+
   useEffect(() => {
     setReferenceMaterialId(selectedPreparation?.referenceMaterialId ?? "");
     setReferenceDocumentStatus(selectedPreparation?.referenceDocumentStatus ?? "reference");
@@ -210,8 +221,14 @@ export function PlanView({
       ),
     );
     setExamConfigError(null);
+  }, [examConfigSignature]);
+
+  useEffect(() => {
     setExamConfigMessage(null);
-  }, [plan, selectedPreparation?.id]);
+    setTaskSubjectId("");
+    setSubjectParentId("");
+    setEditingSubjectId(null);
+  }, [selectedPreparation?.id]);
 
   const handleSubjectStudyStatusChange = async (
     subjectId: string,
@@ -309,7 +326,7 @@ export function PlanView({
     setFormError(null);
     setIsSubmitting(true);
     try {
-      await createPreparation({
+      const created = await createPreparation({
         name: preparationName,
         organization: organization || null,
         role: role || null,
@@ -317,6 +334,7 @@ export function PlanView({
         examDate: examDate || null,
         makePrimary,
       });
+      setSelectedPreparationId(created.id);
       setPreparationName("");
       setOrganization("");
       setRole("");
@@ -369,6 +387,15 @@ export function PlanView({
       return;
     }
     setFormError(null);
+    if (!taskDate.trim()) {
+      setFormError("Informe a data para agendar o estudo.");
+      return;
+    }
+    const parsedMinutes = Number(taskMinutes);
+    if (!Number.isInteger(parsedMinutes) || parsedMinutes < 1 || parsedMinutes > 1440) {
+      setFormError("Informe uma duração entre 1 e 1440 minutos.");
+      return;
+    }
     setIsSubmitting(true);
     try {
       let targetPreparation = selectedPreparation;
@@ -381,23 +408,36 @@ export function PlanView({
           examDate: null,
           makePrimary: true,
         });
+        setSelectedPreparationId(targetPreparation.id);
+        onPlanChanged();
       }
+      const validSubjectId =
+        effectiveTaskSubjectId && subjects.some((item) => item.id === effectiveTaskSubjectId)
+          ? effectiveTaskSubjectId
+          : null;
       await createStudyTask({
         preparationId: targetPreparation.id,
-        subjectId: effectiveTaskSubjectId || null,
+        subjectId: validSubjectId,
         materialId: taskMaterialId || null,
         title: taskTitle,
         objective: taskObjective || null,
-        plannedMinutes: Number(taskMinutes) || 45,
+        plannedMinutes: parsedMinutes,
         scheduledFor: taskDate,
       });
       setTaskTitle("");
       setTaskObjective("");
       setTaskMaterialId("");
+      const scheduledDate = taskDate;
+      setTaskDate(dateKeyForTimezone(timezone));
       setActiveModal("none");
-      setSubjectActionMessage(selectedPreparation
-        ? "Estudo adicionado a Hoje. Você já pode começar por lá."
-        : "Estudo adicionado a Hoje em Meus estudos. Você já pode começar por lá.");
+      const isToday = scheduledDate === dateKeyForTimezone(timezone);
+      setSubjectActionMessage(
+        isToday
+          ? selectedPreparation
+            ? "Estudo adicionado a Hoje. Você já pode começar por lá."
+            : "Estudo adicionado a Hoje em Meus estudos. Você já pode começar por lá."
+          : `Estudo agendado para ${scheduledDate}.`,
+      );
       onPlanChanged();
     } catch (err: unknown) {
       setFormError(getDesktopErrorMessage(err));
@@ -693,6 +733,7 @@ export function PlanView({
           <div className="grid gap-4 border-t border-line p-4 lg:p-5">
             <StudyCyclePanel
               preparationId={selectedPreparation.id}
+              timezone={timezone}
               subjects={subjects}
               planning={studyPlanning}
               isLoading={isLoading}
@@ -701,6 +742,33 @@ export function PlanView({
                 setStudyPlanning(nextPlanning);
                 onPlanChanged();
               }}
+            />
+            <NoticeStructureExtractor
+              key={`extract-${selectedPreparation.id}`}
+              preparationId={selectedPreparation.id}
+              referenceMaterialId={selectedPreparation.referenceMaterialId}
+              pdfMaterials={materials.filter((item) => item.mimeType === "application/pdf" && !item.sourceUrl)}
+              existingSubjects={subjects}
+              onApplied={(appliedMessage) => {
+                setSubjectActionMessage(appliedMessage);
+                onPlanChanged();
+              }}
+            />
+            <SubjectReusePanel
+              key={`reuse-${selectedPreparation.id}`}
+              targetPreparationId={selectedPreparation.id}
+              preparations={plan?.preparations ?? []}
+              allSubjects={plan?.subjects ?? []}
+              targetSubjects={subjects}
+              onReused={(reusedMessage) => {
+                setSubjectActionMessage(reusedMessage);
+                onPlanChanged();
+              }}
+            />
+            <NoticeComparisonPanel
+              currentPreparation={selectedPreparation}
+              preparations={plan?.preparations ?? []}
+              allSubjects={plan?.subjects ?? []}
             />
         <section className="glass-card rounded-2xl p-5 shadow-xs" aria-labelledby="exam-config-title">
           <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line pb-4">
@@ -1037,8 +1105,8 @@ export function PlanView({
                 <input
                   className={inputClass}
                   type="number"
-                  min="5"
-                  max="480"
+                  min="1"
+                  max="1440"
                   value={taskMinutes}
                   onChange={(e) => setTaskMinutes(e.target.value)}
                   disabled={isSubmitting}

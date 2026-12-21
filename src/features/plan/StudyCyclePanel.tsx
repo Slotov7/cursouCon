@@ -18,9 +18,13 @@ import {
   inputClass,
   selectClass,
 } from "../../shared/ui/primitives";
+import { weightPriorityProposal } from "./weightPriorityProposal";
+import { WeeklySchedulePanel } from "./WeeklySchedulePanel";
+import { dateKeyForTimezone } from "../../shared/date";
 
 type StudyCyclePanelProps = {
   preparationId: string;
+  timezone: string;
   subjects: SubjectSummary[];
   planning: StudyPlanningSummary | null;
   isLoading: boolean;
@@ -37,6 +41,7 @@ const DEFAULT_AVAILABILITY: StudyDayAvailability[] = WEEKDAYS.map((_, weekday) =
 
 export function StudyCyclePanel({
   preparationId,
+  timezone,
   subjects,
   planning,
   isLoading,
@@ -52,6 +57,8 @@ export function StudyCyclePanel({
   const [isAdvancing, setIsAdvancing] = useState(false);
   const [operationError, setOperationError] = useState<string | null>(null);
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
+  const [isWeightProposalOpen, setIsWeightProposalOpen] = useState(false);
+  const [viewMode, setViewMode] = useState<"cycle" | "weekly">("cycle");
   const subjectSignature = subjects
     .map((subject) => `${subject.id}:${subject.priority}`)
     .join("|");
@@ -82,6 +89,7 @@ export function StudyCyclePanel({
     (weeklyMinutes * (100 - reviewReservePercent)) / 100,
   );
   const currentSlot = cycleSlots[planning?.cyclePosition ?? 0] ?? null;
+  const weightProposal = weightPriorityProposal(subjects, priorities);
 
   const updateDay = (weekday: number, update: Partial<StudyDayAvailability>) => {
     setAvailability((current) =>
@@ -309,6 +317,19 @@ export function StudyCyclePanel({
             </button>
           </div>
           <div className="mt-3 grid gap-2">
+            <details className="rounded-xl border border-line bg-paper/45 p-3" open={isWeightProposalOpen} onToggle={(event) => setIsWeightProposalOpen(event.currentTarget.open)}>
+              <summary className="cursor-pointer text-xs font-semibold text-ink">Prévia: priorizar pelo peso cadastrado</summary>
+              <p className="mt-2 text-xs text-muted">Sugere prioridade 1 para os assuntos com maior peso informado; empates recebem a mesma sugestão. Os demais valores permanecem como estão. Confirme se os pesos refletem o edital atual.</p>
+              {weightProposal.length ? <>
+                <ul className="mt-2 grid gap-1 text-xs text-ink">{weightProposal.map((change) => <li key={change.subjectId}>{change.name} · peso {change.weight}: prioridade {change.previous} → {change.suggested}</li>)}</ul>
+                <button type="button" className={`${buttonSecondaryClass} mt-3`} disabled={isSaving || isAdvancing} onClick={() => {
+                  setPriorities((current) => ({ ...current, ...Object.fromEntries(weightProposal.map((change) => [change.subjectId, change.suggested])) }));
+                  setSavedMessage("Sugestão aplicada apenas ao formulário. Revise os valores e use Salvar ciclo para confirmar.");
+                  setIsWeightProposalOpen(false);
+                }}>Usar estes valores no formulário</button>
+                <p className="mt-2 text-xs text-muted">{cycleDirty ? "Ao salvar, os blocos editados manualmente serão mantidos." : "Ao salvar, o ciclo será recalculado dentro da disponibilidade e reserva informadas."}</p>
+              </> : <p className="mt-2 text-xs text-muted">Cadastre pesos na seção Edital, regras e pesos; se os maiores pesos já estiverem na prioridade 1, não há mudanças a sugerir.</p>}
+            </details>
             {subjects.length === 0 ? (
               <p className="rounded-xl border border-dashed border-line p-4 text-xs text-muted">
                 Cadastre uma disciplina para definir prioridades.
@@ -356,7 +377,46 @@ export function StudyCyclePanel({
               + Adicionar bloco
             </button>
           </div>
-          {cycleSlots.length === 0 ? (
+          <div className="mt-3 flex flex-wrap gap-2" role="tablist" aria-label="Modo de visualização do plano">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === "cycle"}
+              className={`rounded-lg border px-3 py-1 text-xs font-semibold ${
+                viewMode === "cycle"
+                  ? "border-blue-500/40 bg-blue-500/10 text-blue-700 dark:text-blue-300"
+                  : "border-line bg-card text-muted"
+              }`}
+              onClick={() => setViewMode("cycle")}
+            >
+              Ciclo contínuo
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === "weekly"}
+              className={`rounded-lg border px-3 py-1 text-xs font-semibold ${
+                viewMode === "weekly"
+                  ? "border-blue-500/40 bg-blue-500/10 text-blue-700 dark:text-blue-300"
+                  : "border-line bg-card text-muted"
+              }`}
+              onClick={() => setViewMode("weekly")}
+            >
+              Agenda semanal
+            </button>
+          </div>
+          {viewMode === "weekly" ? (
+            <WeeklySchedulePanel
+              preparationId={preparationId}
+              referenceDate={dateKeyForTimezone(timezone)}
+              availability={availability}
+              cycleSlots={cycleSlots}
+              reviewReservePercent={reviewReservePercent}
+              onTaskScheduled={() => {
+                if (planning) onChanged(planning);
+              }}
+            />
+          ) : cycleSlots.length === 0 ? (
             <p className="mt-4 text-xs leading-relaxed text-muted">
               Salve a disponibilidade e as prioridades para criar o primeiro ciclo.
             </p>
@@ -392,8 +452,23 @@ export function StudyCyclePanel({
                     min="5"
                     max="1440"
                     step="5"
-                    value={slot.plannedMinutes}
-                    onChange={(event) => updateCycleSlot(index, { plannedMinutes: Math.max(5, Number(event.target.value) || 5) })}
+                    value={slot.plannedMinutes === 0 ? "" : slot.plannedMinutes}
+                    onChange={(event) => {
+                      const raw = event.target.value;
+                      if (raw === "") {
+                        updateCycleSlot(index, { plannedMinutes: 0 });
+                        return;
+                      }
+                      const parsed = Number(raw);
+                      if (Number.isFinite(parsed)) {
+                        updateCycleSlot(index, { plannedMinutes: Math.min(1440, Math.max(0, Math.trunc(parsed))) });
+                      }
+                    }}
+                    onBlur={() => {
+                      if (slot.plannedMinutes < 5) {
+                        updateCycleSlot(index, { plannedMinutes: 5 });
+                      }
+                    }}
                     disabled={isSaving || isAdvancing}
                     aria-label={`Duração do bloco ${index + 1}`}
                   />
