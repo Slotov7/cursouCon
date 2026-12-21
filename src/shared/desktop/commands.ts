@@ -25,6 +25,9 @@ import {
   parseNotes,
   parseManualContest,
   parseManualContests,
+  parseGamificationOverview,
+  parseInterestProfile,
+  parseReuseSubjectResult,
   parseOnlineContestRefreshResult,
   parseOnlineContestSnapshot,
   parseOptionalWorkspaceSummary,
@@ -101,6 +104,11 @@ import {
   type MaterialSummary,
   type NoteSummary,
   type ManualContestSummary,
+  type GamificationOverview,
+  type InterestProfile,
+  type ReuseSubjectRequest,
+  type ReuseSubjectResult,
+  type SaveInterestProfileRequest,
   type OnlineContestRefreshResult,
   type OnlineContestSnapshot,
   type OpenMaterialRequest,
@@ -895,10 +903,10 @@ export async function setPrimaryPreparation(
   return parsePreparationSummary(response);
 }
 
-export async function createSubject(request: CreateSubjectRequest): Promise<void> {
+export async function createSubject(request: CreateSubjectRequest): Promise<SubjectSummary> {
   if (!isTauri()) {
-    mockStudyPlan.subjects.push({
-      id: `subj-${Date.now()}`,
+    const created: SubjectSummary = {
+      id: `subj-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`,
       preparationId: request.preparationId,
       parentId: request.parentId,
       name: request.name,
@@ -906,10 +914,12 @@ export async function createSubject(request: CreateSubjectRequest): Promise<void
       priority: 3,
       studyStatus: "not_started",
       examWeight: null,
-    });
-    return;
+    };
+    mockStudyPlan.subjects.push(created);
+    return created;
   }
-  await invoke("create_subject", { request });
+  const response = await invoke<unknown>("create_subject", { request });
+  return parseSubject(response);
 }
 
 export async function updateSubject(request: UpdateSubjectRequest): Promise<SubjectSummary> {
@@ -1169,6 +1179,80 @@ export async function saveOnlineContestNotice(
   }
   const response = await invoke<unknown>("save_online_contest_notice", { request });
   return parseOnlineContestSnapshot(response);
+}
+
+let mockInterestProfile: InterestProfile = {
+  areas: [],
+  itSpecialties: [],
+  education: null,
+  preferredLocations: [],
+  updatedAt: null,
+};
+
+export async function getInterestProfile(): Promise<InterestProfile> {
+  if (!isTauri()) {
+    return mockInterestProfile;
+  }
+  const response = await invoke<unknown>("get_interest_profile");
+  return parseInterestProfile(response);
+}
+
+export async function saveInterestProfile(
+  request: SaveInterestProfileRequest,
+): Promise<InterestProfile> {
+  if (!isTauri()) {
+    mockInterestProfile = {
+      areas: [...new Set(request.areas.map((item) => item.trim()).filter(Boolean))],
+      itSpecialties: [...new Set(request.itSpecialties)],
+      education: request.education?.trim() || null,
+      preferredLocations: [...new Set(request.preferredLocations.map((item) => item.trim()).filter(Boolean))],
+      updatedAt: new Date().toISOString(),
+    };
+    return mockInterestProfile;
+  }
+  const response = await invoke<unknown>("save_interest_profile", { request });
+  return parseInterestProfile(response);
+}
+
+export async function getGamificationOverview(asOfDate: string): Promise<GamificationOverview> {
+  if (!isTauri()) {
+    return {
+      asOfDate,
+      weekStart: asOfDate,
+      weekEnd: asOfDate,
+      rulesVersion: 1,
+      newlyAwardedXp: 0,
+      achievements: [],
+      weeklyMissions: [],
+    };
+  }
+  const response = await invoke<unknown>("get_gamification_overview", {
+    request: { asOfDate },
+  });
+  return parseGamificationOverview(response);
+}
+
+export async function reuseSubjectInPreparation(
+  request: ReuseSubjectRequest,
+): Promise<ReuseSubjectResult> {
+  if (!isTauri()) {
+    const source = mockStudyPlan.subjects.find((item) => item.id === request.sourceSubjectId);
+    if (!source) throw new Error("O assunto selecionado não existe.");
+    const created: SubjectSummary = {
+      id: `reused-${Date.now()}`,
+      preparationId: request.targetPreparationId,
+      parentId: request.targetParentId,
+      name: source.name,
+      position: mockStudyPlan.subjects.filter((item) => item.preparationId === request.targetPreparationId).length,
+      priority: 3,
+      studyStatus: "not_started",
+      examWeight: null,
+    };
+    mockStudyPlan.subjects.push(created);
+    return { subject: created, linkedQuestionCount: 0, linkedMaterialCount: 0 };
+  }
+  const response = await invoke<unknown>("reuse_subject_in_preparation", { request });
+  return parseReuseSubjectResult(response);
 }
 
 export async function getDailyPlan(date: string): Promise<DailyPlan> {
@@ -1971,6 +2055,7 @@ export async function getQuestionPerformance(asOfDate: string): Promise<Question
       externalBatches: batches.length,
       externalAnswered: batches.reduce((total, batch) => total + batch.answeredCount, 0),
       externalCorrect: batches.reduce((total, batch) => total + batch.correctCount, 0),
+      subjects: [],
     };
   }
   const response = await invoke<unknown>("get_question_performance", { request: { asOfDate } });
@@ -2327,6 +2412,18 @@ export async function getStudyProgress(request: GetStudyProgressRequest): Promis
       },
     ];
     const recentSessions = [...mockRecentSessions, ...seededSessions];
+    const startDate = new Date(`${request.asOfDate}T00:00:00Z`);
+    startDate.setUTCDate(startDate.getUTCDate() - 6);
+    const startKey = startDate.toISOString().slice(0, 10);
+    const inPeriod = (date: string) => date.slice(0, 10) >= startKey && date.slice(0, 10) <= request.asOfDate;
+    const weeklySessions = recentSessions.filter((session) => inPeriod(session.endedAt));
+    const seenQuestions = new Set<string>();
+    const firstAttempts = mockIndividualAttempts.filter((attempt) => {
+      if (attempt.answeredAt.slice(0, 10) > request.asOfDate) return false;
+      const isFirst = !seenQuestions.has(attempt.questionId);
+      seenQuestions.add(attempt.questionId);
+      return isFirst && inPeriod(attempt.answeredAt) && (attempt.result === "correct" || attempt.result === "incorrect");
+    });
     return {
       totalXp: mockXp,
       completedSessions: 32 + mockRecentSessions.length,
@@ -2338,6 +2435,15 @@ export async function getStudyProgress(request: GetStudyProgressRequest): Promis
         lastStudyDay: request.asOfDate,
       },
       recentSessions,
+      lastSevenDays: {
+        startDate: startKey,
+        endDate: request.asOfDate,
+        completedSessions: weeklySessions.length,
+        effectiveSeconds: weeklySessions.reduce((sum, session) => sum + session.effectiveSeconds, 0),
+        firstAttemptGraded: firstAttempts.length,
+        firstAttemptCorrect: firstAttempts.filter((attempt) => attempt.result === "correct").length,
+        completedReviews: mockStudyReviews.filter((review) => review.completedAt && inPeriod(review.completedAt)).length,
+      },
     };
   }
   const response = await invoke<unknown>("get_study_progress", { request });

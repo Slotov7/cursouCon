@@ -525,6 +525,9 @@ mod tests {
                    DROP TABLE IF EXISTS question_contest_relations;
                    DROP INDEX IF EXISTS idx_manual_contests_notice_material;
                     ALTER TABLE manual_contests DROP COLUMN notice_material_id;
+                    DROP INDEX IF EXISTS idx_subjects_shared_from;
+                    ALTER TABLE subjects DROP COLUMN shared_from_subject_id;
+                    DROP TABLE IF EXISTS interest_profile;
                     DROP TABLE IF EXISTS flashcard_reviews;
                     DROP TABLE IF EXISTS flashcards;
                     DROP TABLE IF EXISTS discursive_attempts;

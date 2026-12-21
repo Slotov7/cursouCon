@@ -3,7 +3,8 @@ use crate::commands::error::CommandError;
 use crate::commands::workspace::local_workspace_store;
 use crate::domain::study_plan::{
     CreatePreparationInput, CreateSubjectInput, MoveSubjectInput, PreparationSummary,
-    ReferenceDocumentStatus, SavePreparationExamConfigInput, SaveStudyPlanningInput,
+    ReferenceDocumentStatus, ReuseSubjectInput, ReuseSubjectResult,
+    SavePreparationExamConfigInput, SaveStudyPlanningInput,
     SetPrimaryPreparationInput, SetSubjectStudyStatusInput, StudyCycleSlotInput,
     StudyDayAvailability, StudyPlan, StudyPlanningSummary, SubjectExamWeightInput,
     SubjectMoveDirection, SubjectPriorityInput, SubjectStudyStatus, SubjectSummary,
@@ -53,6 +54,14 @@ pub struct MoveSubjectRequest {
 #[serde(rename_all = "camelCase")]
 pub struct ArchiveSubjectRequest {
     pub subject_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReuseSubjectRequest {
+    pub source_subject_id: String,
+    pub target_preparation_id: String,
+    pub target_parent_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -335,5 +344,20 @@ pub fn advance_study_cycle(
     let store = local_workspace_store(&app)?;
     StudyPlanService::new(store)
         .advance_cycle(&request.preparation_id)
+        .map_err(CommandError::from)
+}
+
+#[tauri::command]
+pub fn reuse_subject_in_preparation(
+    app: AppHandle,
+    request: ReuseSubjectRequest,
+) -> Result<ReuseSubjectResult, CommandError> {
+    let store = local_workspace_store(&app)?;
+    StudyPlanService::new(store)
+        .reuse_subject(ReuseSubjectInput {
+            source_subject_id: request.source_subject_id,
+            target_preparation_id: request.target_preparation_id,
+            target_parent_id: request.target_parent_id,
+        })
         .map_err(CommandError::from)
 }

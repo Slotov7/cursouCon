@@ -3,6 +3,8 @@ pub mod contest_service;
 pub mod diagnostic_service;
 pub mod discursive_service;
 pub mod export_service;
+pub mod gamification_service;
+pub mod interest_profile_service;
 pub mod material_service;
 pub mod note_service;
 pub mod online_contest_service;

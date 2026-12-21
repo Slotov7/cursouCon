@@ -4,7 +4,8 @@ use crate::application::workspace_service::WorkspaceError;
 use crate::domain::study_plan::{
     calculate_subject_coverage, default_study_availability, generate_cycle_slots,
     study_cycle_warning, validate_cycle_slots_capacity, CreatePreparationInput, CreateSubjectInput,
-    MoveSubjectInput, PreparationSummary, ReferenceDocumentStatus, SavePreparationExamConfigInput,
+    MoveSubjectInput, PreparationSummary, ReferenceDocumentStatus, ReuseSubjectInput,
+    ReuseSubjectResult, SavePreparationExamConfigInput,
     SaveStudyPlanningInput, SetPrimaryPreparationInput, SetSubjectStudyStatusInput,
     StudyCycleSlotInput, StudyCycleSlotSummary, StudyCycleSubject, StudyPlan, StudyPlanningSummary,
     SubjectMoveDirection, SubjectPrioritySummary, SubjectStudyStatus, SubjectSummary,
@@ -154,6 +155,96 @@ impl StudyPlanStore for LocalWorkspaceStore {
             .map_err(|error| map_database_error("confirmar assunto", error))?;
 
         Ok(summary)
+    }
+
+    fn reuse_subject(
+        &self,
+        input: &ReuseSubjectInput,
+    ) -> Result<ReuseSubjectResult, WorkspaceError> {
+        let mut connection = self.active_database()?;
+        let transaction = connection
+            .transaction()
+            .map_err(|error| map_database_error("iniciar reaproveitamento de assunto", error))?;
+
+        let source = load_subject_by_id(&transaction, &input.source_subject_id)?;
+        ensure_preparation_exists(&transaction, &input.target_preparation_id)?;
+        if source.preparation_id == input.target_preparation_id {
+            return Err(WorkspaceError::InvalidInput(
+                "Escolha um assunto de outra preparação para reaproveitar.".to_string(),
+            ));
+        }
+        if let Some(parent_id) = input.target_parent_id.as_deref() {
+            ensure_parent_exists(&transaction, &input.target_preparation_id, parent_id)?;
+        }
+
+        let position: i64 = transaction
+            .query_row(
+                "SELECT COALESCE(MAX(position), -1) + 1
+                 FROM subjects
+                 WHERE preparation_id = ?1 AND parent_id IS ?2 AND archived_at IS NULL",
+                params![
+                    input.target_preparation_id.as_str(),
+                    input.target_parent_id.as_deref()
+                ],
+                |row| row.get(0),
+            )
+            .map_err(|error| map_database_error("calcular posição do assunto reaproveitado", error))?;
+        let new_id = Uuid::new_v4().to_string();
+
+        transaction
+            .execute(
+                "INSERT INTO subjects (id, preparation_id, parent_id, name, position, shared_from_subject_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    new_id.as_str(),
+                    input.target_preparation_id.as_str(),
+                    input.target_parent_id.as_deref(),
+                    &source.name,
+                    position,
+                    source.id.as_str(),
+                ],
+            )
+            .map_err(|error| map_database_error("gravar assunto reaproveitado", error))?;
+
+        let linked_questions = transaction
+            .execute(
+                "INSERT OR IGNORE INTO question_subjects (question_id, subject_id)
+                 SELECT question_id, ?1
+                 FROM question_subjects
+                 WHERE subject_id = ?2",
+                params![new_id.as_str(), source.id.as_str()],
+            )
+            .map_err(|error| map_database_error("vincular questões ao assunto reaproveitado", error))?;
+
+        let linked_materials = transaction
+            .execute(
+                "INSERT OR IGNORE INTO material_subjects (material_id, subject_id)
+                 SELECT material_id, ?1
+                 FROM material_subjects
+                 WHERE subject_id = ?2",
+                params![new_id.as_str(), source.id.as_str()],
+            )
+            .map_err(|error| map_database_error("vincular materiais ao assunto reaproveitado", error))?;
+
+        let summary = SubjectSummary {
+            id: new_id,
+            preparation_id: input.target_preparation_id.clone(),
+            parent_id: input.target_parent_id.clone(),
+            name: source.name,
+            position,
+            priority: 3,
+            study_status: SubjectStudyStatus::NotStarted,
+            exam_weight: None,
+        };
+        transaction
+            .commit()
+            .map_err(|error| map_database_error("confirmar reaproveitamento de assunto", error))?;
+
+        Ok(ReuseSubjectResult {
+            subject: summary,
+            linked_question_count: linked_questions as i64,
+            linked_material_count: linked_materials as i64,
+        })
     }
 
     fn update_subject(&self, input: &UpdateSubjectInput) -> Result<SubjectSummary, WorkspaceError> {
@@ -1838,6 +1929,128 @@ mod tests {
         );
 
         assert!(result.is_err());
+
+        let _ = fs::remove_dir_all(workspace_path);
+        let _ = fs::remove_dir_all(app_data_dir);
+    }
+
+    #[test]
+    fn reuses_subject_across_preparations_without_duplicating_attempts_and_keeps_coverage_independent() {
+        use crate::application::question_service::QuestionStore;
+        use crate::domain::question::{
+            AnswerQuestionInput, CreateQuestionInput, QuestionOptionInput,
+        };
+
+        let workspace_path =
+            std::env::temp_dir().join(format!("cursoucon-reuse-{}", Uuid::new_v4()));
+        let app_data_dir =
+            std::env::temp_dir().join(format!("cursoucon-reuse-data-{}", Uuid::new_v4()));
+        let store = LocalWorkspaceStore::new(app_data_dir.clone());
+        store
+            .create_workspace(&workspace_path, "Reaproveitamento")
+            .expect("o espaço deve ser criado");
+
+        let first_prep = store
+            .create_preparation(&CreatePreparationInput {
+                name: "Edital A".to_string(),
+                organization: None,
+                role: None,
+                board: None,
+                exam_date: None,
+                make_primary: true,
+            })
+            .expect("a primeira preparação deve ser criada");
+        let second_prep = store
+            .create_preparation(&CreatePreparationInput {
+                name: "Edital B".to_string(),
+                organization: None,
+                role: None,
+                board: None,
+                exam_date: None,
+                make_primary: false,
+            })
+            .expect("a segunda preparação deve ser criada");
+
+        let source_subject = store
+            .create_subject(&CreateSubjectInput {
+                preparation_id: first_prep.id.clone(),
+                name: "Banco de Dados".to_string(),
+                parent_id: None,
+            })
+            .expect("o assunto original deve ser criado");
+        store
+            .set_subject_study_status(&SetSubjectStudyStatusInput {
+                subject_id: source_subject.id.clone(),
+                status: SubjectStudyStatus::TheoryCompleted,
+            })
+            .expect("o estado do assunto original deve atualizar");
+
+        let question = store
+            .create_question(&CreateQuestionInput {
+                question_type: "true_false".to_string(),
+                statement_markdown: "Normalização reduz redundância.".to_string(),
+                options: vec![
+                    QuestionOptionInput {
+                        key: "true".to_string(),
+                        text: "Certo".to_string(),
+                    },
+                    QuestionOptionInput {
+                        key: "false".to_string(),
+                        text: "Errado".to_string(),
+                    },
+                ],
+                answer_key: Some("true".to_string()),
+                explanation_markdown: None,
+                source_name: None,
+                board: None,
+                organization: None,
+                role: None,
+                exam_year: None,
+                subject_id: Some(source_subject.id.clone()),
+            })
+            .expect("a questão deve ser criada");
+        store
+            .answer_question(&AnswerQuestionInput {
+                question_id: question.id,
+                selected_key: Some("true".to_string()),
+                confidence: "certain".to_string(),
+                elapsed_seconds: 15,
+            })
+            .expect("a tentativa deve ser registrada");
+
+        let reused = store
+            .reuse_subject(&ReuseSubjectInput {
+                source_subject_id: source_subject.id.clone(),
+                target_preparation_id: second_prep.id.clone(),
+                target_parent_id: None,
+            })
+            .expect("o reaproveitamento deve funcionar");
+
+        assert_eq!(reused.subject.preparation_id, second_prep.id);
+        assert_eq!(reused.subject.study_status, SubjectStudyStatus::NotStarted);
+        assert_eq!(reused.linked_question_count, 1);
+
+        let connection = store
+            .active_database()
+            .expect("o banco ativo deve abrir");
+        let attempt_count: i64 = connection
+            .query_row("SELECT COUNT(*) FROM question_attempts", [], |row| row.get(0))
+            .expect("a contagem de tentativas deve funcionar");
+        assert_eq!(attempt_count, 1);
+
+        let plan = store.study_plan().expect("o plano deve carregar");
+        let first_cov = plan
+            .subject_coverage
+            .iter()
+            .find(|item| item.preparation_id == first_prep.id)
+            .expect("cobertura A deve existir");
+        let second_cov = plan
+            .subject_coverage
+            .iter()
+            .find(|item| item.preparation_id == second_prep.id)
+            .expect("cobertura B deve existir");
+        assert_eq!(first_cov.completed_subjects, 1);
+        assert_eq!(second_cov.completed_subjects, 0);
 
         let _ = fs::remove_dir_all(workspace_path);
         let _ = fs::remove_dir_all(app_data_dir);

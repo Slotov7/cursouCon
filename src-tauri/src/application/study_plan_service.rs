@@ -4,7 +4,8 @@ use crate::domain::study_plan::{
     normalize_preparation_id, normalize_preparation_input, normalize_study_planning_input,
     normalize_subject_input, normalize_subject_study_status_input, normalize_update_subject_input,
     CreatePreparationInput, CreateSubjectInput, MoveSubjectInput, PreparationSummary,
-    ReferenceDocumentStatus, SavePreparationExamConfigInput, SaveStudyPlanningInput,
+    ReferenceDocumentStatus, ReuseSubjectInput, ReuseSubjectResult,
+    SavePreparationExamConfigInput, SaveStudyPlanningInput,
     SetPrimaryPreparationInput, SetSubjectStudyStatusInput, StudyPlan, StudyPlanningSummary,
     SubjectSummary, UpdateSubjectInput,
 };
@@ -26,6 +27,10 @@ pub trait StudyPlanStore {
         input: &SetPrimaryPreparationInput,
     ) -> Result<PreparationSummary, WorkspaceError>;
     fn create_subject(&self, input: &CreateSubjectInput) -> Result<SubjectSummary, WorkspaceError>;
+    fn reuse_subject(
+        &self,
+        input: &ReuseSubjectInput,
+    ) -> Result<ReuseSubjectResult, WorkspaceError>;
     fn update_subject(&self, input: &UpdateSubjectInput) -> Result<SubjectSummary, WorkspaceError>;
     fn move_subject(&self, input: &MoveSubjectInput) -> Result<SubjectSummary, WorkspaceError>;
     fn archive_subject(&self, subject_id: &str) -> Result<(), WorkspaceError>;
@@ -103,6 +108,29 @@ impl<S: StudyPlanStore> StudyPlanService<S> {
     ) -> Result<SubjectSummary, WorkspaceError> {
         let normalized = normalize_subject_input(input).map_err(WorkspaceError::InvalidInput)?;
         self.store.create_subject(&normalized)
+    }
+
+    pub fn reuse_subject(
+        &self,
+        input: ReuseSubjectInput,
+    ) -> Result<ReuseSubjectResult, WorkspaceError> {
+        let source_subject_id =
+            crate::domain::study_plan::normalize_subject_id(&input.source_subject_id)
+                .map_err(WorkspaceError::InvalidInput)?;
+        let target_preparation_id = normalize_preparation_id(&input.target_preparation_id)
+            .map_err(WorkspaceError::InvalidInput)?;
+        let target_parent_id = match input.target_parent_id {
+            Some(value) if !value.trim().is_empty() => Some(
+                crate::domain::study_plan::normalize_subject_id(&value)
+                    .map_err(WorkspaceError::InvalidInput)?,
+            ),
+            _ => None,
+        };
+        self.store.reuse_subject(&ReuseSubjectInput {
+            source_subject_id,
+            target_preparation_id,
+            target_parent_id,
+        })
     }
 
     pub fn update_subject(

@@ -561,6 +561,15 @@ export type StudyProgressSummary = {
   effectiveSeconds: number;
   streak: StudyStreakSummary;
   recentSessions: StudyHistoryEntry[];
+  lastSevenDays: {
+    startDate: string;
+    endDate: string;
+    completedSessions: number;
+    effectiveSeconds: number;
+    firstAttemptGraded: number;
+    firstAttemptCorrect: number;
+    completedReviews: number;
+  };
 };
 
 export type StudyStreakSummary = {
@@ -746,6 +755,17 @@ export type QuestionPerformanceSummary = {
   externalBatches: number;
   externalAnswered: number;
   externalCorrect: number;
+  subjects: SubjectQuestionPerformance[];
+};
+
+export type SubjectQuestionPerformance = {
+  subjectId: string;
+  subjectName: string;
+  firstAttemptGraded: number;
+  firstAttemptCorrect: number;
+  firstCorrectUncertain: number;
+  repeatGraded: number;
+  repeatCorrect: number;
 };
 
 export type QuestionNotebookReason =
@@ -2334,10 +2354,24 @@ export function parseQuestionPerformance(value: unknown): QuestionPerformanceSum
     !isNonNegativeInteger(value.externalBatches) ||
     !isNonNegativeInteger(value.externalAnswered) ||
     !isNonNegativeInteger(value.externalCorrect) ||
-    value.externalCorrect > value.externalAnswered
+    value.externalCorrect > value.externalAnswered ||
+    !Array.isArray(value.subjects)
   ) {
     throw new Error("O núcleo local devolveu métricas de questões inválidas.");
   }
+  const subjects = value.subjects.map((subject: unknown): SubjectQuestionPerformance => {
+    if (!isRecord(subject) || typeof subject.subjectId !== "string" || typeof subject.subjectName !== "string" ||
+      !isNonNegativeInteger(subject.firstAttemptGraded) || !isNonNegativeInteger(subject.firstAttemptCorrect) ||
+      subject.firstAttemptCorrect > subject.firstAttemptGraded || !isNonNegativeInteger(subject.firstCorrectUncertain) ||
+      subject.firstCorrectUncertain > subject.firstAttemptCorrect || !isNonNegativeInteger(subject.repeatGraded) ||
+      !isNonNegativeInteger(subject.repeatCorrect) || subject.repeatCorrect > subject.repeatGraded) {
+      throw new Error("O núcleo local devolveu desempenho por assunto inválido.");
+    }
+    return { subjectId: subject.subjectId, subjectName: subject.subjectName,
+      firstAttemptGraded: subject.firstAttemptGraded, firstAttemptCorrect: subject.firstAttemptCorrect,
+      firstCorrectUncertain: subject.firstCorrectUncertain, repeatGraded: subject.repeatGraded,
+      repeatCorrect: subject.repeatCorrect };
+  });
   return {
     asOfDate: value.asOfDate,
     firstAttemptGraded: value.firstAttemptGraded,
@@ -2347,6 +2381,7 @@ export function parseQuestionPerformance(value: unknown): QuestionPerformanceSum
     externalBatches: value.externalBatches,
     externalAnswered: value.externalAnswered,
     externalCorrect: value.externalCorrect,
+    subjects,
   };
 }
 
@@ -2820,6 +2855,15 @@ export function parseStudyProgress(value: unknown): StudyProgressSummary {
     typeof value.effectiveSeconds !== "number" ||
     !Number.isInteger(value.effectiveSeconds) ||
     !Array.isArray(value.recentSessions) ||
+    !isRecord(value.lastSevenDays) ||
+    typeof value.lastSevenDays.startDate !== "string" ||
+    typeof value.lastSevenDays.endDate !== "string" ||
+    !isNonNegativeInteger(value.lastSevenDays.completedSessions) ||
+    !isNonNegativeInteger(value.lastSevenDays.effectiveSeconds) ||
+    !isNonNegativeInteger(value.lastSevenDays.firstAttemptGraded) ||
+    !isNonNegativeInteger(value.lastSevenDays.firstAttemptCorrect) ||
+    value.lastSevenDays.firstAttemptCorrect > value.lastSevenDays.firstAttemptGraded ||
+    !isNonNegativeInteger(value.lastSevenDays.completedReviews) ||
     !isRecord(value.streak) ||
     typeof value.streak.currentPlannedDays !== "number" ||
     !Number.isInteger(value.streak.currentPlannedDays) ||
@@ -2835,11 +2879,188 @@ export function parseStudyProgress(value: unknown): StudyProgressSummary {
     totalXp: value.totalXp,
     completedSessions: value.completedSessions,
     effectiveSeconds: value.effectiveSeconds,
+    lastSevenDays: {
+      startDate: value.lastSevenDays.startDate,
+      endDate: value.lastSevenDays.endDate,
+      completedSessions: value.lastSevenDays.completedSessions,
+      effectiveSeconds: value.lastSevenDays.effectiveSeconds,
+      firstAttemptGraded: value.lastSevenDays.firstAttemptGraded,
+      firstAttemptCorrect: value.lastSevenDays.firstAttemptCorrect,
+      completedReviews: value.lastSevenDays.completedReviews,
+    },
     streak: {
       currentPlannedDays: value.streak.currentPlannedDays,
       longestPlannedDays: value.streak.longestPlannedDays,
       lastStudyDay: parseOptionalString(value.streak.lastStudyDay, "o último dia de estudo"),
     },
     recentSessions: value.recentSessions.map(parseStudyHistoryEntry),
+  };
+}
+
+export type ItSpecialty =
+  | "development"
+  | "data"
+  | "security"
+  | "networks"
+  | "infrastructure"
+  | "support"
+  | "governance";
+
+export type InterestProfile = {
+  areas: string[];
+  itSpecialties: ItSpecialty[];
+  education: string | null;
+  preferredLocations: string[];
+  updatedAt: string | null;
+};
+
+export type SaveInterestProfileRequest = {
+  areas: string[];
+  itSpecialties: ItSpecialty[];
+  education: string | null;
+  preferredLocations: string[];
+};
+
+const VALID_IT_SPECIALTIES: ReadonlySet<string> = new Set<ItSpecialty>([
+  "development",
+  "data",
+  "security",
+  "networks",
+  "infrastructure",
+  "support",
+  "governance",
+]);
+
+function isItSpecialty(value: unknown): value is ItSpecialty {
+  return typeof value === "string" && VALID_IT_SPECIALTIES.has(value);
+}
+
+export function parseInterestProfile(value: unknown): InterestProfile {
+  if (
+    !isRecord(value) ||
+    !Array.isArray(value.areas) ||
+    !value.areas.every((item) => typeof item === "string") ||
+    !Array.isArray(value.itSpecialties) ||
+    !value.itSpecialties.every(isItSpecialty) ||
+    !Array.isArray(value.preferredLocations) ||
+    !value.preferredLocations.every((item) => typeof item === "string")
+  ) {
+    throw new Error("O núcleo local devolveu um perfil de interesse inválido.");
+  }
+
+  return {
+    areas: value.areas,
+    itSpecialties: value.itSpecialties,
+    education: parseOptionalString(value.education, "a formação do perfil de interesse"),
+    preferredLocations: value.preferredLocations,
+    updatedAt: parseOptionalString(value.updatedAt, "a data de atualização do perfil"),
+  };
+}
+
+export type MilestoneKind = "achievement" | "weekly_mission";
+
+export type GamificationMilestone = {
+  id: string;
+  kind: MilestoneKind;
+  title: string;
+  ruleDescription: string;
+  progress: number;
+  target: number;
+  rewardXp: number;
+  completed: boolean;
+  awarded: boolean;
+  awardedAt: string | null;
+};
+
+export type GamificationOverview = {
+  asOfDate: string;
+  weekStart: string;
+  weekEnd: string;
+  rulesVersion: number;
+  newlyAwardedXp: number;
+  achievements: GamificationMilestone[];
+  weeklyMissions: GamificationMilestone[];
+};
+
+function parseGamificationMilestone(value: unknown): GamificationMilestone {
+  if (
+    !isRecord(value) ||
+    typeof value.id !== "string" ||
+    (value.kind !== "achievement" && value.kind !== "weekly_mission") ||
+    typeof value.title !== "string" ||
+    typeof value.ruleDescription !== "string" ||
+    !isNonNegativeInteger(value.progress) ||
+    !isNonNegativeInteger(value.target) ||
+    value.target < 1 ||
+    !isNonNegativeInteger(value.rewardXp) ||
+    typeof value.completed !== "boolean" ||
+    typeof value.awarded !== "boolean"
+  ) {
+    throw new Error("O núcleo local devolveu um marco de gamificação inválido.");
+  }
+
+  return {
+    id: value.id,
+    kind: value.kind,
+    title: value.title,
+    ruleDescription: value.ruleDescription,
+    progress: value.progress,
+    target: value.target,
+    rewardXp: value.rewardXp,
+    completed: value.completed,
+    awarded: value.awarded,
+    awardedAt: parseOptionalString(value.awardedAt, "a data da conquista"),
+  };
+}
+
+export function parseGamificationOverview(value: unknown): GamificationOverview {
+  if (
+    !isRecord(value) ||
+    typeof value.asOfDate !== "string" ||
+    typeof value.weekStart !== "string" ||
+    typeof value.weekEnd !== "string" ||
+    !isNonNegativeInteger(value.rulesVersion) ||
+    !isNonNegativeInteger(value.newlyAwardedXp) ||
+    !Array.isArray(value.achievements) ||
+    !Array.isArray(value.weeklyMissions)
+  ) {
+    throw new Error("O núcleo local devolveu um resumo de conquistas inválido.");
+  }
+
+  return {
+    asOfDate: value.asOfDate,
+    weekStart: value.weekStart,
+    weekEnd: value.weekEnd,
+    rulesVersion: value.rulesVersion,
+    newlyAwardedXp: value.newlyAwardedXp,
+    achievements: value.achievements.map(parseGamificationMilestone),
+    weeklyMissions: value.weeklyMissions.map(parseGamificationMilestone),
+  };
+}
+
+export type ReuseSubjectRequest = {
+  sourceSubjectId: string;
+  targetPreparationId: string;
+  targetParentId: string | null;
+};
+
+export type ReuseSubjectResult = {
+  subject: SubjectSummary;
+  linkedQuestionCount: number;
+  linkedMaterialCount: number;
+};
+
+export function parseReuseSubjectResult(value: unknown): ReuseSubjectResult {
+  if (
+    !isRecord(value) ||
+    !isNonNegativeInteger(value.linkedQuestionCount) ||
+    !isNonNegativeInteger(value.linkedMaterialCount)
+  ) {
+    throw new Error("O núcleo local devolveu um resultado de reaproveitamento inválido.");
+  }
+  return {
+    subject: parseSubject(value.subject),
+    linkedQuestionCount: value.linkedQuestionCount,
+    linkedMaterialCount: value.linkedMaterialCount,
   };
 }

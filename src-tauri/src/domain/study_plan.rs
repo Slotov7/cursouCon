@@ -68,6 +68,21 @@ pub struct CreateSubjectInput {
 }
 
 #[derive(Debug, Clone)]
+pub struct ReuseSubjectInput {
+    pub source_subject_id: String,
+    pub target_preparation_id: String,
+    pub target_parent_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReuseSubjectResult {
+    pub subject: SubjectSummary,
+    pub linked_question_count: i64,
+    pub linked_material_count: i64,
+}
+
+#[derive(Debug, Clone)]
 pub struct UpdateSubjectInput {
     pub subject_id: String,
     pub name: String,

@@ -5,6 +5,8 @@ pub mod discursive;
 pub mod error;
 pub mod export;
 pub mod flashcard;
+pub mod gamification;
+pub mod interest_profile;
 pub mod material;
 pub mod note;
 pub mod online_contest;
