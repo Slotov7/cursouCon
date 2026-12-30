@@ -39,6 +39,21 @@ pub struct ReviewRequest {
     pub operation_id: String,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateRequest {
+    pub id: String,
+    pub front: String,
+    pub back: String,
+    pub subject_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeleteRequest {
+    pub id: String,
+}
+
 #[tauri::command]
 pub fn get_flashcards(
     app: AppHandle,
@@ -78,5 +93,24 @@ pub fn review_flashcard(app: AppHandle, request: ReviewRequest) -> Result<Flashc
             &request.today,
             &request.operation_id,
         )
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+pub fn update_flashcard(app: AppHandle, request: UpdateRequest) -> Result<Flashcard, CommandError> {
+    local_workspace_store(&app)?
+        .update_flashcard(
+            &request.id,
+            &request.front,
+            &request.back,
+            request.subject_id.as_deref(),
+        )
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+pub fn delete_flashcard(app: AppHandle, request: DeleteRequest) -> Result<(), CommandError> {
+    local_workspace_store(&app)?
+        .delete_flashcard(&request.id)
         .map_err(Into::into)
 }

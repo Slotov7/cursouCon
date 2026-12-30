@@ -84,6 +84,10 @@ fn normalize_required_text(
     Ok(trimmed.to_string())
 }
 
+pub fn normalize_note_id(value: &str) -> Result<String, String> {
+    normalize_id(value, "A nota")
+}
+
 fn normalize_id(value: &str, label: &str) -> Result<String, String> {
     let parsed = Uuid::parse_str(value.trim()).map_err(|_| format!("{label} não é válido."))?;
     Ok(parsed.to_string())

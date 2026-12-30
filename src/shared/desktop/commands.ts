@@ -70,6 +70,7 @@ import {
   type InspectBackupRequest,
   type CreateQuestionRequest,
   type CreateDiscursiveQuestionRequest,
+  type UpdateDiscursiveQuestionRequest,
   type DiscursiveQuestionSummary,
   type AnswerDiscursiveQuestionResult,
   type CreateNotebookRequest,
@@ -502,6 +503,36 @@ export async function reviewFlashcard(request: {
     return next;
   }
   return parseFlashcard(await invoke<unknown>("review_flashcard", { request }));
+}
+
+export async function updateFlashcard(request: {
+  id: string;
+  front: string;
+  back: string;
+  subjectId: string | null;
+}): Promise<FlashcardSummary> {
+  if (!isTauri()) {
+    const card = previewFlashcards.find((item) => item.id === request.id);
+    if (!card) throw new Error("Flashcard não encontrado.");
+    const next = {
+      ...card,
+      front: request.front.trim(),
+      back: request.back.trim(),
+      subjectId: request.subjectId,
+    };
+    previewFlashcards.splice(previewFlashcards.indexOf(card), 1, next);
+    return next;
+  }
+  return parseFlashcard(await invoke<unknown>("update_flashcard", { request }));
+}
+
+export async function deleteFlashcard(id: string): Promise<void> {
+  if (!isTauri()) {
+    const index = previewFlashcards.findIndex((item) => item.id === id);
+    if (index >= 0) previewFlashcards.splice(index, 1);
+    return;
+  }
+  await invoke<unknown>("delete_flashcard", { request: { id } });
 }
 
 export async function getRecentWorkspaces(): Promise<WorkspaceSummary[]> {
@@ -1585,6 +1616,11 @@ export async function saveNote(request: SaveNoteRequest): Promise<NoteSummary> {
   return parseNote(response);
 }
 
+export async function deleteNote(id: string): Promise<void> {
+  if (!isTauri()) return;
+  await invoke<unknown>("delete_note", { request: { id } });
+}
+
 export async function getQuestions(request: GetQuestionsRequest): Promise<QuestionSummary[]> {
   if (!isTauri()) return [];
   const response = await invoke<unknown>("get_questions", { request });
@@ -1615,6 +1651,23 @@ export async function answerDiscursiveQuestion(
   }
   const response = await invoke<unknown>("answer_discursive_question", { request });
   return parseAnswerDiscursiveQuestionResult(response);
+}
+
+export async function updateDiscursiveQuestion(
+  request: UpdateDiscursiveQuestionRequest,
+): Promise<DiscursiveQuestionSummary> {
+  if (!isTauri()) {
+    throw new Error("A edição de discursivas está disponível no aplicativo desktop.");
+  }
+  const response = await invoke<unknown>("update_discursive_question", { request });
+  return parseDiscursiveQuestion(response);
+}
+
+export async function deleteDiscursiveQuestion(id: string): Promise<void> {
+  if (!isTauri()) {
+    throw new Error("A exclusão de discursivas está disponível no aplicativo desktop.");
+  }
+  await invoke<unknown>("delete_discursive_question", { request: { id } });
 }
 
 export async function getSimulations(): Promise<SimulationSummary[]> {

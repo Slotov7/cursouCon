@@ -24,7 +24,7 @@ impl Default for AppPreferences {
             reduced_motion: false,
             high_contrast: false,
             timezone: "system".to_string(),
-            gamification_visible: true,
+            gamification_visible: false,
         }
     }
 }
@@ -35,7 +35,14 @@ pub fn normalize_app_preferences(
     let timezone = preferences.timezone.trim();
     if !matches!(
         timezone,
-        "system" | "America/Sao_Paulo" | "UTC" | "America/New_York" | "Europe/Lisbon"
+        "system"
+            | "America/Sao_Paulo"
+            | "America/Manaus"
+            | "America/Rio_Branco"
+            | "America/Noronha"
+            | "UTC"
+            | "America/New_York"
+            | "Europe/Lisbon"
     ) {
         return Err("O fuso horário informado é inválido.".to_string());
     }

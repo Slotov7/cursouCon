@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { createFlashcard, getDesktopErrorMessage, getFlashcards, reviewFlashcard } from "../../shared/desktop/commands";
+import { createFlashcard, deleteFlashcard, getDesktopErrorMessage, getFlashcards, reviewFlashcard, updateFlashcard } from "../../shared/desktop/commands";
 import type { FlashcardSummary, StudyPlan } from "../../shared/desktop/contracts";
 import { dateKeyForTimezone } from "../../shared/date";
-import { buttonPrimaryClass, buttonSecondaryClass, Eyebrow, fieldClass, selectClass, textareaClass } from "../../shared/ui/primitives";
+import { buttonPrimaryClass, buttonQuietClass, buttonSecondaryClass, Eyebrow, fieldClass, inputClass, selectClass, textareaClass } from "../../shared/ui/primitives";
 
 type Rating = "again" | "hard" | "good" | "easy";
 const LEGACY_KEY = "cursoucon.flashcards.v1";
@@ -32,6 +32,13 @@ export function FlashcardsView({ plan, timezone }: { plan: StudyPlan | null; tim
   const [back, setBack] = useState("");
   const [subjectId, setSubjectId] = useState("");
   const [isCreateFormOpen, setIsCreateFormOpen] = useState(false);
+  const [viewMode, setViewMode] = useState<"review" | "all">("review");
+  const [cardSearch, setCardSearch] = useState("");
+  const [editingCardId, setEditingCardId] = useState<string | null>(null);
+  const [editFront, setEditFront] = useState("");
+  const [editBack, setEditBack] = useState("");
+  const [editSubjectId, setEditSubjectId] = useState("");
+  const [confirmingDeleteId, setConfirmingDeleteId] = useState<string | null>(null);
   const [showBack, setShowBack] = useState(false);
   const [legacyCount, setLegacyCount] = useState(() => legacyCards().length);
   const [offset, setOffset] = useState(0);
@@ -67,7 +74,7 @@ export function FlashcardsView({ plan, timezone }: { plan: StudyPlan | null; tim
     : null;
 
   useEffect(() => {
-    if (!due || busy || isCreateFormOpen) return;
+    if (!due || busy || isCreateFormOpen || viewMode !== "review" || editingCardId !== null) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.ctrlKey || event.metaKey || event.altKey) return;
       const target = event.target as HTMLElement | null;
@@ -101,7 +108,7 @@ export function FlashcardsView({ plan, timezone }: { plan: StudyPlan | null; tim
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [busy, due, isCreateFormOpen, showBack, today]);
+  }, [busy, due, editingCardId, isCreateFormOpen, showBack, today, viewMode]);
 
   const create = async (keepOpen = false) => {
     if (!front.trim() || !back.trim() || busy) return;
@@ -162,6 +169,59 @@ export function FlashcardsView({ plan, timezone }: { plan: StudyPlan | null; tim
     finally { setBusy(false); }
   };
 
+  const startEditCard = (card: FlashcardSummary) => {
+    setEditingCardId(card.id);
+    setEditFront(card.front);
+    setEditBack(card.back);
+    setEditSubjectId(card.subjectId ?? "");
+    setConfirmingDeleteId(null);
+    setError(null);
+    setMessage(null);
+  };
+
+  const saveEditCard = async () => {
+    if (!editingCardId || busy || !editFront.trim() || !editBack.trim()) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const updated = await updateFlashcard({
+        id: editingCardId,
+        front: editFront,
+        back: editBack,
+        subjectId: editSubjectId || null,
+      });
+      setCards((current) => current.map((card) => (card.id === updated.id ? updated : card)));
+      setEditingCardId(null);
+      setMessage("Cartão atualizado.");
+    } catch (failure: unknown) {
+      setError(getDesktopErrorMessage(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const removeCard = async (id: string) => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await deleteFlashcard(id);
+      setCards((current) => {
+        const next = current.filter((card) => card.id !== id);
+        if (next.length === 0) setViewMode("review");
+        return next;
+      });
+      if (due?.id === id) setShowBack(false);
+      if (editingCardId === id) setEditingCardId(null);
+      setConfirmingDeleteId(null);
+      setMessage("Cartão excluído.");
+    } catch (failure: unknown) {
+      setError(getDesktopErrorMessage(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return <div className="grid gap-6">
     <section className="glass-hero rounded-3xl p-6 text-white lg:p-8">
       <Eyebrow light>Revisão de hoje</Eyebrow>
@@ -175,9 +235,29 @@ export function FlashcardsView({ plan, timezone }: { plan: StudyPlan | null; tim
               ? "Você ainda não tem cartões. Crie um para começar a revisar."
               : "Você está em dia. Nenhuma revisão pendente agora."}
       </p>
-      <button type="button" className={`${buttonPrimaryClass} mt-4`} onClick={() => setIsCreateFormOpen((open) => !open)}>
-        {isCreateFormOpen ? "Cancelar criação" : "+ Criar cartão"}
-      </button>
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        <button type="button" className={buttonPrimaryClass} onClick={() => setIsCreateFormOpen((open) => !open)}>
+          {isCreateFormOpen ? "Cancelar criação" : "+ Criar cartão"}
+        </button>
+        {cards.length > 0 && (
+          <div className="inline-flex rounded-xl border border-white/15 bg-white/10 p-1 text-xs">
+            <button
+              type="button"
+              onClick={() => setViewMode("review")}
+              className={`rounded-lg px-3 py-1.5 font-semibold transition-colors ${viewMode === "review" ? "bg-white text-slate-900" : "text-white/80 hover:text-white"}`}
+            >
+              Revisar ({dueCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode("all")}
+              className={`rounded-lg px-3 py-1.5 font-semibold transition-colors ${viewMode === "all" ? "bg-white text-slate-900" : "text-white/80 hover:text-white"}`}
+            >
+              Todos os cartões ({cards.length})
+            </button>
+          </div>
+        )}
+      </div>
     </section>
     {error && <p className="rounded-xl border border-danger-line bg-danger-soft p-4 text-sm text-danger" role="alert">{error} <button type="button" onClick={() => void load()} className={buttonSecondaryClass}>Tentar novamente</button></p>}
     {message && <p className="text-sm text-forest-ink" role="status">{message}</p>}
@@ -201,7 +281,102 @@ export function FlashcardsView({ plan, timezone }: { plan: StudyPlan | null; tim
         <button type="button" className={buttonSecondaryClass} onClick={() => void create(true)} disabled={busy || !front.trim() || !back.trim()}>Salvar e criar outro</button>
       </div>
     </section>}
-    {loading && cards.length === 0 ? null : due ?
+    {loading && cards.length === 0 ? null : viewMode === "all" ? (
+      <section className="grid gap-4 rounded-2xl border border-line bg-card p-5 shadow-xs" aria-label="Todos os cartões">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <Eyebrow>Biblioteca de cartões</Eyebrow>
+            <h3 className="mt-1 font-heading text-lg font-bold text-ink">Todos os cartões ({cards.length})</h3>
+          </div>
+          <input
+            type="text"
+            className={`${inputClass} w-full sm:w-72`}
+            placeholder="Buscar na frente ou verso..."
+            value={cardSearch}
+            onChange={(event) => setCardSearch(event.target.value)}
+          />
+        </div>
+        <div className="grid gap-3 md:grid-cols-2">
+          {cards
+            .filter((card) => {
+              const q = cardSearch.trim().toLowerCase();
+              if (!q) return true;
+              return card.front.toLowerCase().includes(q) || card.back.toLowerCase().includes(q);
+            })
+            .map((card) => {
+              const subjectName = card.subjectId
+                ? plan?.subjects.find((subject) => subject.id === card.subjectId)?.name ?? null
+                : null;
+              const isDue = card.dueDate <= today;
+              return (
+                <article key={card.id} className="grid gap-2.5 rounded-xl border border-line bg-paper/70 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <span className="rounded-full border border-line bg-card px-2 py-0.5 font-medium text-muted">
+                      {subjectName ?? "Sem assunto"}
+                    </span>
+                    <span className={`font-semibold ${isDue ? "text-amber-600" : "text-muted"}`}>
+                      {isDue ? "Vencido hoje" : `Próxima revisão: ${card.dueDate}`}
+                    </span>
+                  </div>
+                  {editingCardId === card.id ? (
+                    <div className="grid gap-2.5 border-t border-line pt-2.5">
+                      <label className={fieldClass}>
+                        Frente
+                        <textarea className={textareaClass} rows={3} maxLength={5000} value={editFront} onChange={(event) => setEditFront(event.target.value)} disabled={busy} />
+                      </label>
+                      <label className={fieldClass}>
+                        Verso
+                        <textarea className={textareaClass} rows={3} maxLength={10000} value={editBack} onChange={(event) => setEditBack(event.target.value)} disabled={busy} />
+                      </label>
+                      <label className={fieldClass}>
+                        Assunto (opcional)
+                        <select className={selectClass} value={editSubjectId} onChange={(event) => setEditSubjectId(event.target.value)} disabled={busy}>
+                          <option value="">Sem assunto</option>
+                          {plan?.subjects.map((subject) => <option key={subject.id} value={subject.id}>{subject.name}</option>)}
+                        </select>
+                      </label>
+                      <div className="flex flex-wrap justify-end gap-2">
+                        <button type="button" className={`${buttonQuietClass} min-h-8 px-2.5 py-1 text-xs`} onClick={() => setEditingCardId(null)} disabled={busy}>Cancelar</button>
+                        <button type="button" className={`${buttonPrimaryClass} min-h-8 px-3 py-1 text-xs`} onClick={() => void saveEditCard()} disabled={busy || !editFront.trim() || !editBack.trim()}>
+                          {busy ? "Salvando..." : "Salvar alterações"}
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <p className="text-sm font-semibold text-ink line-clamp-3 whitespace-pre-wrap">{card.front}</p>
+                      <details className="text-xs text-muted">
+                        <summary className="cursor-pointer font-semibold text-blue-600">Ver resposta</summary>
+                        <p className="mt-2 whitespace-pre-wrap leading-relaxed text-ink">{card.back}</p>
+                      </details>
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2">
+                        <button type="button" className={`${buttonQuietClass} min-h-8 px-2.5 py-1 text-xs`} onClick={() => startEditCard(card)} disabled={busy}>
+                          Editar
+                        </button>
+                        {confirmingDeleteId === card.id ? (
+                          <div className="flex items-center gap-1.5 text-xs" role="alert">
+                            <span className="font-semibold text-danger">Excluir?</span>
+                            <button type="button" className={`${buttonPrimaryClass} min-h-7 bg-red-600 hover:bg-red-500 px-2 py-0.5 text-[11px]`} onClick={() => void removeCard(card.id)} disabled={busy}>
+                              Confirmar
+                            </button>
+                            <button type="button" className={`${buttonQuietClass} min-h-7 px-2 py-0.5 text-[11px]`} onClick={() => setConfirmingDeleteId(null)} disabled={busy}>
+                              Cancelar
+                            </button>
+                          </div>
+                        ) : (
+                          <button type="button" className={`${buttonQuietClass} min-h-8 px-2.5 py-1 text-xs text-danger hover:bg-danger-soft`} onClick={() => setConfirmingDeleteId(card.id)} disabled={busy}>
+                            Excluir
+                          </button>
+                        )}
+                      </div>
+                    </>
+                  )}
+                </article>
+              );
+            })}
+        </div>
+      </section>
+    ) : due ?
       <section className="mx-auto grid w-full max-w-2xl gap-5 rounded-2xl border border-line bg-card p-6 text-center shadow-xs" aria-label="Cartão de revisão">
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex flex-wrap items-center gap-2">
@@ -233,9 +408,34 @@ export function FlashcardsView({ plan, timezone }: { plan: StudyPlan | null; tim
         ) :
           <div className="grid gap-2 sm:grid-cols-4">
             <p className="text-xs leading-relaxed text-muted sm:col-span-4">Escolha como foi lembrar (atalhos 1 a 4). Isso define quando o cartão volta para revisão.</p>
-            {(["again", "hard", "good", "easy"] as const).map((rating, index) =>
-            <button key={rating} type="button" className={buttonSecondaryClass} disabled={busy} onClick={() => void rate(rating)}>{`${index + 1} · ${["Novamente", "Difícil", "Bom", "Fácil"][index]}`}</button>)}</div>}
-      </section> : cards.length > 0 ? <p className="rounded-xl border border-line bg-card p-5 text-sm text-muted">Nenhuma revisão pendente agora.</p> : null}
+            {(
+              [
+                { rating: "again", label: "Novamente", hint: "rever hoje" },
+                { rating: "hard", label: "Difícil", hint: "intervalo curto" },
+                { rating: "good", label: "Bom", hint: "intervalo normal" },
+                { rating: "easy", label: "Fácil", hint: "intervalo maior" },
+              ] as const
+            ).map((item, index) => (
+              <button
+                key={item.rating}
+                type="button"
+                className={`${buttonSecondaryClass} flex flex-col items-center py-2`}
+                disabled={busy}
+                onClick={() => void rate(item.rating)}
+              >
+                <span>{`${index + 1} · ${item.label}`}</span>
+                <span className="text-[10px] font-normal text-muted">{item.hint}</span>
+              </button>
+            ))}
+          </div>}
+      </section> : cards.length > 0 ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-card p-5 text-sm text-muted">
+          <span>Nenhuma revisão pendente agora. Você está em dia com seus {cards.length} cartão(ões).</span>
+          <button type="button" className={buttonSecondaryClass} onClick={() => setViewMode("all")}>
+            Ver todos os cartões
+          </button>
+        </div>
+      ) : null}
     {hasMore && <button type="button" className={buttonSecondaryClass} disabled={loading || busy} onClick={() => void load(offset + 100)}>Carregar mais cartões</button>}
   </div>;
 }

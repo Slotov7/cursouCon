@@ -304,8 +304,8 @@ export function StudyCyclePanel({
         <div>
           <div className="flex items-center justify-between gap-3">
             <div>
-              <h4 className="font-heading text-sm font-bold text-ink">Peso das disciplinas</h4>
-              <p className="mt-1 text-[11px] text-muted">Use 1 para o foco mais urgente e 5 para o menor peso.</p>
+              <h4 className="font-heading text-sm font-bold text-ink">Prioridade no ciclo</h4>
+              <p className="mt-1 text-[11px] text-muted">Use 1 para prioridade máxima e 5 para menor prioridade no ciclo.</p>
             </div>
             <button
               type="button"

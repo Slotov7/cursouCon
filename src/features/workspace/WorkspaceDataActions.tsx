@@ -496,9 +496,9 @@ export function WorkspaceDataActions({ workspace, onWorkspaceRestored }: Workspa
               {revisionWorkspacePath ? (
                 <section className="grid gap-3 rounded-xl border border-orange-500/30 bg-orange-500/5 p-4" aria-labelledby="choose-revision-title">
                   <div>
-                    <h3 id="choose-revision-title" className="font-heading font-bold text-ink">Escolher revisão preservada</h3>
+                    <h3 id="choose-revision-title" className="font-heading font-bold text-ink">Escolher pacote preservado</h3>
                     <p className="mt-1 text-xs leading-relaxed text-muted">
-                      A abertura automática foi interrompida. Escolha explicitamente uma revisão; as demais permanecerão intactas.
+                      A abertura automática foi interrompida por divergência. Escolha qual pacote restaurar; os demais permanecem intactos.
                     </p>
                   </div>
                   {isLoadingRevisions ? (
@@ -532,9 +532,9 @@ export function WorkspaceDataActions({ workspace, onWorkspaceRestored }: Workspa
                 <div className="grid gap-4">
               <section className="grid gap-3 rounded-xl border border-line bg-paper/60 p-4" aria-labelledby="create-revision-title">
                 <div>
-                  <h3 id="create-revision-title" className="font-heading font-bold text-ink">Preparar revisão portátil</h3>
+                  <h3 id="create-revision-title" className="font-heading font-bold text-ink">Preparar pacote de sincronização</h3>
                   <p className="mt-1 text-xs leading-relaxed text-muted">
-                    Cria um snapshot verificável em <code>revisions/</code>, pronto para ser levado junto com a pasta do espaço.
+                    Cria uma cópia verificável pronta para ser levada para outro computador junto com a pasta do espaço.
                   </p>
                 </div>
                 <button
@@ -543,7 +543,7 @@ export function WorkspaceDataActions({ workspace, onWorkspaceRestored }: Workspa
                   onClick={handleCreateRevision}
                   disabled={isBusy}
                 >
-                  {pendingAction === "creatingRevision" ? "Preparando snapshot..." : "Preparar revisão"}
+                  {pendingAction === "creatingRevision" ? "Preparando pacote..." : "Preparar pacote"}
                 </button>
               </section>
 

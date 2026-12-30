@@ -59,6 +59,7 @@ type PracticeViewProps = {
   timezone?: string;
   openErrorNotebook?: boolean;
   initialSubjectId?: string;
+  onInitialIntentConsumed?: () => void;
 };
 
 type StatusFilter = "all" | "flagged" | "unsolved" | "correct";
@@ -82,26 +83,43 @@ function formatQuestionContestRelation(type: QuestionContestRelationType): strin
   return QUESTION_CONTEST_RELATION_LABELS[type];
 }
 
-export function PracticeView({ plan, refreshKey, timezone = "system", openErrorNotebook = false, initialSubjectId = "" }: PracticeViewProps) {
+export function PracticeView({ plan, refreshKey, timezone = "system", openErrorNotebook = false, initialSubjectId = "", onInitialIntentConsumed }: PracticeViewProps) {
   const [questions, setQuestions] = useState<QuestionSummary[]>([]);
   const [manualContests, setManualContests] = useState<ManualContestSummary[]>([]);
   const [selectedQuestionId, setSelectedQuestionId] = useState<string | null>(null);
   const [subjectFilter, setSubjectFilter] = useState(initialSubjectId);
   const [typeFilter, setTypeFilter] = useState<"" | QuestionType>("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>(openErrorNotebook ? "flagged" : "all");
+  const [errorNotebookQuestionIds, setErrorNotebookQuestionIds] = useState<Set<string>>(() => new Set());
+  const [autoAddErrors, setAutoAddErrors] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem("cursoucon.practice.autoAddErrors") === "true";
+    } catch {
+      return false;
+    }
+  });
+
+  const handleToggleAutoAddErrors = (enabled: boolean) => {
+    setAutoAddErrors(enabled);
+    try {
+      window.localStorage.setItem("cursoucon.practice.autoAddErrors", String(enabled));
+    } catch {
+      // Ignore restricted storage.
+    }
+  };
 
   useEffect(() => {
+    if (!initialSubjectId && !openErrorNotebook) return;
     if (initialSubjectId) {
       setSubjectFilter(initialSubjectId);
     }
-  }, [initialSubjectId]);
-
-  useEffect(() => {
     if (openErrorNotebook) {
       setActiveNotebookId(ERROR_NOTEBOOK_ID);
       setStatusFilter("flagged");
+      setHistoryFilter("");
     }
-  }, [openErrorNotebook]);
+    onInitialIntentConsumed?.();
+  }, [initialSubjectId, openErrorNotebook, onInitialIntentConsumed]);
   const [searchQuery, setSearchQuery] = useState("");
   const [boardFilter, setBoardFilter] = useState("");
   const [yearFilter, setYearFilter] = useState("");
@@ -206,6 +224,17 @@ export function PracticeView({ plan, refreshKey, timezone = "system", openErrorN
           ? previous.map((entry) => (entry.questionId === questionId ? updatedEntry : entry))
           : [updatedEntry, ...previous];
       });
+      if (activeNotebookId === ERROR_NOTEBOOK_ID) {
+        setErrorNotebookQuestionIds((previous) => {
+          const next = new Set(previous);
+          if (included) {
+            next.add(questionId);
+          } else {
+            next.delete(questionId);
+          }
+          return next;
+        });
+      }
       setMessage(successMessage);
       if (statusFilter === "flagged") setResultsDirty(true);
     } catch (operationError: unknown) {
@@ -247,23 +276,41 @@ export function PracticeView({ plan, refreshKey, timezone = "system", openErrorN
     });
   };
 
-  const handleAddToErrorNotebook = async (questionId: string) => {
+  const handleAddToErrorNotebook = async (
+    questionId: string,
+    reason: QuestionNotebookReason | null = null,
+  ) => {
     setNotebookPendingQuestionId(questionId);
     setError(null);
     try {
+      const existingEntries = await getNotebookEntries(ERROR_NOTEBOOK_ID);
+      const existing = existingEntries.find((entry) => entry.questionId === questionId);
+      if (existing && reason === null) {
+        setErrorNotebookQuestionIds(new Set(existingEntries.map((entry) => entry.questionId)));
+        setMessage("Esta questão já está no Caderno de Erros (suas anotações foram preservadas).");
+        return;
+      }
       await setNotebookEntry({
         notebookId: ERROR_NOTEBOOK_ID,
         questionId,
         included: true,
-        reason: null,
-        observation: "Erro registrado durante a resolução; classificar a causa e revisar o conceito.",
+        reason: reason ?? existing?.reason ?? null,
+        observation: existing?.observation ?? null,
       });
-      const updatedNotebooks = await getNotebooks();
+      const [updatedNotebooks, updatedErrorEntries] = await Promise.all([
+        getNotebooks(),
+        getNotebookEntries(ERROR_NOTEBOOK_ID),
+      ]);
       setNotebooks(updatedNotebooks);
+      setErrorNotebookQuestionIds(new Set(updatedErrorEntries.map((entry) => entry.questionId)));
       if (activeNotebookId === ERROR_NOTEBOOK_ID) {
-        setNotebookEntries(await getNotebookEntries(ERROR_NOTEBOOK_ID));
+        setNotebookEntries(updatedErrorEntries);
       }
-      setMessage("Questão adicionada ao Caderno de Erros para você revisar depois.");
+      setMessage(
+        reason
+          ? "Questão salva no Caderno de Erros com o motivo selecionado."
+          : "Questão adicionada ao Caderno de Erros.",
+      );
     } catch (operationError: unknown) {
       setError(getDesktopErrorMessage(operationError));
     } finally {
@@ -948,8 +995,10 @@ export function PracticeView({ plan, refreshKey, timezone = "system", openErrorN
                 className={selectClass}
                 value={activeNotebookId}
                 onChange={(event) => {
-                  setActiveNotebookId(event.target.value);
-                  setStatusFilter("all");
+                  const nextNotebookId = event.target.value;
+                  const nextNotebook = notebooks.find((item) => item.id === nextNotebookId);
+                  setActiveNotebookId(nextNotebookId);
+                  setStatusFilter(nextNotebook?.kind === "dynamic" ? "all" : "flagged");
                   setHistoryFilter("");
                 }}
               >
@@ -1167,7 +1216,14 @@ export function PracticeView({ plan, refreshKey, timezone = "system", openErrorN
                onSaveNotebookDetails={(reason, observation) =>
                  handleSaveNotebookDetails(selectedQuestion.id, reason, observation)
                }
-                onAddToErrorNotebook={() => handleAddToErrorNotebook(selectedQuestion.id)}
+                isInErrorNotebook={
+                  (activeNotebookId === ERROR_NOTEBOOK_ID && isQuestionFlagged(selectedQuestion)) ||
+                  errorNotebookQuestionIds.has(selectedQuestion.id)
+                }
+                autoAddErrors={autoAddErrors}
+                onToggleAutoAddErrors={handleToggleAutoAddErrors}
+                disableKeyboardShortcuts={isEditorOpen || isNotebookEditorOpen || Boolean(importPreview)}
+                onAddToErrorNotebook={(reason) => handleAddToErrorNotebook(selectedQuestion.id, reason)}
                onPrevious={handlePreviousQuestion}
                onNext={handleNextQuestion}
                onAnswered={handleQuestionAnswered}
@@ -1199,7 +1255,11 @@ type QuestionRunnerProps = {
     reason: QuestionNotebookReason | null,
     observation: string | null,
   ) => void | Promise<void>;
-  onAddToErrorNotebook: () => void | Promise<void>;
+  isInErrorNotebook: boolean;
+  autoAddErrors: boolean;
+  onToggleAutoAddErrors: (enabled: boolean) => void;
+  disableKeyboardShortcuts: boolean;
+  onAddToErrorNotebook: (reason?: QuestionNotebookReason | null) => void | Promise<void>;
   onPrevious: () => void;
   onNext: () => void;
   onAnswered: (result: AnswerQuestionResult) => void;
@@ -1222,6 +1282,10 @@ function QuestionRunner({
   notebookEntry,
   onToggleNotebook,
   onSaveNotebookDetails,
+  isInErrorNotebook,
+  autoAddErrors,
+  onToggleAutoAddErrors,
+  disableKeyboardShortcuts,
   onAddToErrorNotebook,
   onPrevious,
   onNext,
@@ -1289,6 +1353,7 @@ function QuestionRunner({
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (disableKeyboardShortcuts) return;
       if (event.ctrlKey || event.metaKey || event.altKey) return;
       const target = event.target as HTMLElement | null;
       if (
@@ -1378,7 +1443,7 @@ function QuestionRunner({
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [hasNext, hasPrevious, isSubmitting, onNext, onPrevious, question.options, question.questionType, question.status, result, selectedKey]);
+  }, [disableKeyboardShortcuts, hasNext, hasPrevious, isSubmitting, onNext, onPrevious, question.options, question.questionType, question.status, result, selectedKey]);
 
   const handleRevise = async () => {
     const nextAnswerKey = revisionAnswerKey || null;
@@ -1431,6 +1496,9 @@ function QuestionRunner({
       });
       setResult(answered);
       onAnswered(answered);
+      if (autoAddErrors && answered.attempt.result === "incorrect" && !isInErrorNotebook) {
+        void onAddToErrorNotebook();
+      }
     } catch (err: unknown) {
       setRunnerError(getDesktopErrorMessage(err));
     } finally {
@@ -1579,210 +1647,6 @@ function QuestionRunner({
           {runnerError}
         </div>
       )}
-
-      <section className="grid gap-3 rounded-xl border border-line bg-paper/60 p-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h3 className="text-xs font-bold text-ink">Auditoria da questão</h3>
-            <p className="mt-1 text-[11px] text-muted">
-              {question.revisionCount > 0
-                ? `${question.revisionCount} revisão(ões) registrada(s). Tentativas preservam o gabarito usado na época.`
-                : "Corrija o gabarito ou registre uma situação sem apagar as tentativas."}
-            </p>
-          </div>
-          <button
-            type="button"
-            className={`${buttonSecondaryClass} min-h-9 px-3 text-xs`}
-            onClick={() => setIsRevisionOpen((open) => !open)}
-            disabled={isRevisionSubmitting}
-          >
-            {isRevisionOpen ? "Fechar revisão" : "Corrigir / marcar situação"}
-          </button>
-        </div>
-
-        {question.revisionCount > 0 && question.attemptsCount > 0 && (
-          <p className="text-[11px] text-muted">
-            Primeira tentativa: <strong className="text-ink">{formatAttemptResult(question.firstAttemptResult)}</strong>
-            {question.firstAttemptCurrentResult !== question.firstAttemptResult && (
-              <>; com o gabarito atual: <strong className="text-ink">{formatAttemptResult(question.firstAttemptCurrentResult)}</strong></>
-            )}
-          </p>
-        )}
-
-        {isRevisionOpen && (
-          <div className="grid gap-3 border-t border-line pt-3">
-            <div className="grid gap-3 sm:grid-cols-2">
-              <label className={fieldClass}>
-                Situação
-                <select
-                  className={selectClass}
-                  value={revisionStatus}
-                  onChange={(event) => setRevisionStatus(event.target.value as QuestionSummary["status"])}
-                  disabled={isRevisionSubmitting}
-                >
-                  <option value="active">Ativa</option>
-                  <option value="annulled">Anulada</option>
-                  <option value="outdated">Desatualizada</option>
-                  <option value="answer_changed">Gabarito alterado</option>
-                </select>
-              </label>
-              <label className={fieldClass}>
-                Gabarito atual
-                <select
-                  className={selectClass}
-                  value={revisionAnswerKey}
-                  onChange={(event) => setRevisionAnswerKey(event.target.value)}
-                  disabled={isRevisionSubmitting}
-                >
-                  <option value="">Sem gabarito / pendente</option>
-                  {question.options.map((option) => (
-                    <option key={option.key} value={option.key}>
-                      {formatAnswerKey(option.key)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-            <label className={fieldClass}>
-              Motivo da alteração
-              <textarea
-                className={`${textareaClass} min-h-[76px]`}
-                value={revisionReason}
-                maxLength={500}
-                onChange={(event) => setRevisionReason(event.target.value)}
-                placeholder="Ex.: banca publicou errata no gabarito definitivo."
-                disabled={isRevisionSubmitting}
-              />
-            </label>
-            <div className="flex justify-end">
-              <button
-                type="button"
-                className={`${buttonPrimaryClass} min-h-9 px-3 text-xs`}
-                onClick={() => void handleRevise()}
-                disabled={isRevisionSubmitting}
-              >
-                {isRevisionSubmitting ? "Registrando..." : "Registrar revisão"}
-              </button>
-            </div>
-          </div>
-        )}
-      </section>
-
-      {isSavedNotebook && !isNotebookDynamic && (
-        <section className="grid gap-3 rounded-xl border border-amber-500/25 bg-amber-500/5 p-4" aria-labelledby="notebook-details-title">
-          <div>
-            <h3 id="notebook-details-title" className="text-xs font-bold text-ink">
-              Detalhes em {notebookName}
-            </h3>
-            <p className="mt-1 text-[11px] text-muted">
-              O motivo e a observação ficam salvos com esta questão.
-            </p>
-          </div>
-          <label className={fieldClass}>
-            Motivo <span className="font-normal text-muted">(opcional)</span>
-            <select
-              className={selectClass}
-              value={notebookReason ?? ""}
-              onChange={(event) =>
-                setNotebookReason(
-                  event.target.value === ""
-                    ? null
-                    : (event.target.value as QuestionNotebookReason),
-                )
-              }
-              disabled={isNotebookPending || question.status !== "active"}
-            >
-              <option value="">Ainda não classificado</option>
-              <option value="content">Conteúdo</option>
-              <option value="interpretation">Interpretação</option>
-              <option value="distraction">Distração</option>
-              <option value="forgetfulness">Esquecimento</option>
-            </select>
-          </label>
-          <label className={fieldClass}>
-            Observação <span className="font-normal text-muted">(opcional)</span>
-            <textarea
-              className={`${textareaClass} min-h-[76px]`}
-              value={notebookObservation}
-              maxLength={5000}
-              onChange={(event) => setNotebookObservation(event.target.value)}
-              placeholder="Anote o que revisar ou o motivo da dúvida..."
-              disabled={isNotebookPending || question.status !== "active"}
-            />
-          </label>
-          <div className="flex justify-end">
-            <button
-              type="button"
-              className={`${buttonSecondaryClass} min-h-9 px-3 text-xs`}
-              onClick={() =>
-                void onSaveNotebookDetails(
-                  notebookReason,
-                  notebookObservation.trim() || null,
-                )
-              }
-              disabled={isNotebookPending || question.status !== "active"}
-            >
-              {isNotebookPending ? "Salvando..." : "Salvar anotação"}
-            </button>
-          </div>
-        </section>
-      )}
-
-      <section className="grid gap-3 rounded-xl border border-line bg-paper/60 p-4" aria-labelledby="contest-relations-title">
-        <div>
-          <h3 id="contest-relations-title" className="text-xs font-bold text-ink">
-            Relação com concursos
-          </h3>
-          <p className="mt-1 text-[11px] leading-relaxed text-muted">
-            Classifique manualmente a relação. O aplicativo não associa questões por similaridade ou metadados.
-          </p>
-        </div>
-        {manualContests.length === 0 ? (
-          <p className="text-[11px] text-muted">
-            Cadastre um concurso manual para relacioná-lo a esta questão.
-          </p>
-        ) : (
-          <div className="grid gap-2">
-            {manualContests.map((contest) => {
-              const relation = question.contestRelations.find(
-                (item) => item.contestId === contest.id,
-              );
-              return (
-                <label key={contest.id} className="grid gap-1.5 text-xs text-ink sm:grid-cols-[minmax(0,1fr)_minmax(190px,auto)] sm:items-center">
-                  <span className="min-w-0 truncate" title={contest.name}>
-                    {contest.name}
-                  </span>
-                  <select
-                    className={selectClass}
-                    value={relation?.relationType ?? ""}
-                    onChange={(event) =>
-                      void handleContestRelationChange(
-                        contest.id,
-                        event.target.value as QuestionContestRelationType | "",
-                      )
-                    }
-                    disabled={isContestRelationSubmitting}
-                  >
-                    <option value="">Sem vínculo</option>
-                    <option value="official_exam">
-                      {formatQuestionContestRelation("official_exam")}
-                    </option>
-                    <option value="previous_exam">
-                      {formatQuestionContestRelation("previous_exam")}
-                    </option>
-                    <option value="thematic_compatibility">
-                      {formatQuestionContestRelation("thematic_compatibility")}
-                    </option>
-                  </select>
-                </label>
-              );
-            })}
-          </div>
-        )}
-        {isContestRelationSubmitting && (
-          <p className="text-[11px] text-muted">Salvando relação...</p>
-        )}
-      </section>
 
       {/* Meta tags badge bar */}
       <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -2052,16 +1916,18 @@ function QuestionRunner({
                         : "Mesmo com acerto, vale registrar o ponto incerto para revisar depois."}
                     </p>
                   </div>
-                  {result.attempt.result === "incorrect" && (
-                    <button
-                      type="button"
-                      onClick={() => void onAddToErrorNotebook()}
-                      disabled={isNotebookPending}
-                      className={`${buttonSecondaryClass} text-xs`}
-                    >
-                      {isNotebookPending ? "Salvando..." : "Adicionar ao Caderno de Erros"}
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => void onAddToErrorNotebook()}
+                    disabled={isNotebookPending || isInErrorNotebook}
+                    className={`${buttonSecondaryClass} text-xs`}
+                  >
+                    {isNotebookPending
+                      ? "Salvando..."
+                      : isInErrorNotebook
+                        ? "No Caderno de Erros ✓"
+                        : "Adicionar ao Caderno de Erros"}
+                  </button>
                   <button
                     type="button"
                     onClick={() => void handleCreateErrorFlashcard()}
@@ -2076,6 +1942,47 @@ function QuestionRunner({
                         ? "Criar flashcard deste erro"
                         : "Criar cartão de revisão"}
                   </button>
+                  <div className="flex flex-wrap items-center gap-1.5 border-t border-amber-500/20 pt-2 sm:col-span-2">
+                    <span className="text-[11px] font-semibold text-muted mr-1">Classificar motivo em 1 clique:</span>
+                    {(
+                      [
+                        { id: "content", label: "Conteúdo" },
+                        { id: "interpretation", label: "Interpretação" },
+                        { id: "distraction", label: "Distração" },
+                        { id: "forgetfulness", label: "Esquecimento" },
+                      ] as const
+                    ).map((item) => {
+                      const isActiveReason = notebookReason === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          aria-pressed={isActiveReason}
+                          disabled={isNotebookPending}
+                          onClick={() => {
+                            setNotebookReason(item.id);
+                            void onAddToErrorNotebook(item.id);
+                          }}
+                          className={`rounded-lg border px-2 py-1 text-[11px] font-semibold transition-colors ${
+                            isActiveReason
+                              ? "border-amber-600 bg-amber-500/20 text-amber-800 dark:text-amber-200 font-bold"
+                              : "border-amber-500/30 bg-card text-ink hover:border-amber-500 hover:bg-amber-500/10"
+                          }`}
+                        >
+                          {isActiveReason ? `✓ ${item.label}` : item.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <label className="flex items-center gap-2 text-[11px] text-muted sm:col-span-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      className="accent-blue-600"
+                      checked={autoAddErrors}
+                      onChange={(event) => onToggleAutoAddErrors(event.target.checked)}
+                    />
+                    Enviar erros automaticamente para o Caderno de Erros
+                  </label>
                   {errorFlashcardMessage && <p className="text-xs text-emerald-700 sm:col-span-2" role="status">{errorFlashcardMessage}</p>}
                 </div>
               )}
@@ -2110,6 +2017,182 @@ function QuestionRunner({
               </div>
             )}
           </div>
+        )}
+      </div>
+
+      {/* Administrative panels tucked neatly below the question */}
+      <div className="grid gap-3 border-t border-line pt-4">
+        {isSavedNotebook && !isNotebookDynamic && (
+          <details className="rounded-xl border border-amber-500/25 bg-amber-500/5 px-4 py-3">
+            <summary className="cursor-pointer text-xs font-bold text-ink">
+              Anotações em {notebookName} {notebookReason || notebookObservation ? "· preenchido" : "(opcional)"}
+            </summary>
+            <div className="mt-3 grid gap-3">
+              <label className={fieldClass}>
+                Motivo <span className="font-normal text-muted">(opcional)</span>
+                <select
+                  className={selectClass}
+                  value={notebookReason ?? ""}
+                  onChange={(event) =>
+                    setNotebookReason(
+                      event.target.value === ""
+                        ? null
+                        : (event.target.value as QuestionNotebookReason),
+                    )
+                  }
+                  disabled={isNotebookPending || question.status !== "active"}
+                >
+                  <option value="">Ainda não classificado</option>
+                  <option value="content">Conteúdo</option>
+                  <option value="interpretation">Interpretação</option>
+                  <option value="distraction">Distração</option>
+                  <option value="forgetfulness">Esquecimento</option>
+                </select>
+              </label>
+              <label className={fieldClass}>
+                Observação <span className="font-normal text-muted">(opcional)</span>
+                <textarea
+                  className={`${textareaClass} min-h-[76px]`}
+                  value={notebookObservation}
+                  maxLength={5000}
+                  onChange={(event) => setNotebookObservation(event.target.value)}
+                  placeholder="Anote o que revisar ou o motivo da dúvida..."
+                  disabled={isNotebookPending || question.status !== "active"}
+                />
+              </label>
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  className={`${buttonSecondaryClass} min-h-9 px-3 text-xs`}
+                  onClick={() =>
+                    void onSaveNotebookDetails(
+                      notebookReason,
+                      notebookObservation.trim() || null,
+                    )
+                  }
+                  disabled={isNotebookPending || question.status !== "active"}
+                >
+                  {isNotebookPending ? "Salvando..." : "Salvar anotação"}
+                </button>
+              </div>
+            </div>
+          </details>
+        )}
+
+        <details className="rounded-xl border border-line bg-paper/60 px-4 py-3">
+          <summary className="cursor-pointer text-xs font-semibold text-muted hover:text-ink">
+            Corrigir gabarito / situação da questão {question.revisionCount > 0 ? `(${question.revisionCount} revisão)` : ""}
+          </summary>
+          <div className="mt-3 grid gap-3">
+            {question.revisionCount > 0 && question.attemptsCount > 0 && (
+              <p className="text-[11px] text-muted">
+                Primeira tentativa: <strong className="text-ink">{formatAttemptResult(question.firstAttemptResult)}</strong>
+                {question.firstAttemptCurrentResult !== question.firstAttemptResult && (
+                  <>; com o gabarito atual: <strong className="text-ink">{formatAttemptResult(question.firstAttemptCurrentResult)}</strong></>
+                )}
+              </p>
+            )}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className={fieldClass}>
+                Situação
+                <select
+                  className={selectClass}
+                  value={revisionStatus}
+                  onChange={(event) => setRevisionStatus(event.target.value as QuestionSummary["status"])}
+                  disabled={isRevisionSubmitting}
+                >
+                  <option value="active">Ativa</option>
+                  <option value="annulled">Anulada</option>
+                  <option value="outdated">Desatualizada</option>
+                  <option value="answer_changed">Gabarito alterado</option>
+                </select>
+              </label>
+              <label className={fieldClass}>
+                Gabarito atual
+                <select
+                  className={selectClass}
+                  value={revisionAnswerKey}
+                  onChange={(event) => setRevisionAnswerKey(event.target.value)}
+                  disabled={isRevisionSubmitting}
+                >
+                  <option value="">Sem gabarito / pendente</option>
+                  {question.options.map((option) => (
+                    <option key={option.key} value={option.key}>
+                      {formatAnswerKey(option.key)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <label className={fieldClass}>
+              Motivo da alteração
+              <textarea
+                className={`${textareaClass} min-h-[76px]`}
+                value={revisionReason}
+                maxLength={500}
+                onChange={(event) => setRevisionReason(event.target.value)}
+                placeholder="Ex.: banca publicou errata no gabarito definitivo."
+                disabled={isRevisionSubmitting}
+              />
+            </label>
+            <div className="flex justify-end">
+              <button
+                type="button"
+                className={`${buttonPrimaryClass} min-h-9 px-3 text-xs`}
+                onClick={() => void handleRevise()}
+                disabled={isRevisionSubmitting}
+              >
+                {isRevisionSubmitting ? "Registrando..." : "Registrar revisão"}
+              </button>
+            </div>
+          </div>
+        </details>
+
+        {manualContests.length > 0 && (
+          <details className="rounded-xl border border-line bg-paper/60 px-4 py-3">
+            <summary className="cursor-pointer text-xs font-semibold text-muted hover:text-ink">
+              Relação com concursos cadastrados ({question.contestRelations.length})
+            </summary>
+            <div className="mt-3 grid gap-2">
+              {manualContests.map((contest) => {
+                const relation = question.contestRelations.find(
+                  (item) => item.contestId === contest.id,
+                );
+                return (
+                  <label key={contest.id} className="grid gap-1.5 text-xs text-ink sm:grid-cols-[minmax(0,1fr)_minmax(190px,auto)] sm:items-center">
+                    <span className="min-w-0 truncate" title={contest.name}>
+                      {contest.name}
+                    </span>
+                    <select
+                      className={selectClass}
+                      value={relation?.relationType ?? ""}
+                      onChange={(event) =>
+                        void handleContestRelationChange(
+                          contest.id,
+                          event.target.value as QuestionContestRelationType | "",
+                        )
+                      }
+                      disabled={isContestRelationSubmitting}
+                    >
+                      <option value="">Sem vínculo</option>
+                      <option value="official_exam">
+                        {formatQuestionContestRelation("official_exam")}
+                      </option>
+                      <option value="previous_exam">
+                        {formatQuestionContestRelation("previous_exam")}
+                      </option>
+                      <option value="thematic_compatibility">
+                        {formatQuestionContestRelation("thematic_compatibility")}
+                      </option>
+                    </select>
+                  </label>
+                );
+              })}
+              {isContestRelationSubmitting && (
+                <p className="text-[11px] text-muted">Salvando relação...</p>
+              )}
+            </div>
+          </details>
         )}
       </div>
     </article>

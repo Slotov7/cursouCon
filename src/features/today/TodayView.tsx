@@ -1,6 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import {
-  createPreparation,
   acceptStudyCycleAction,
   finishStudySession,
   getDesktopErrorMessage,
@@ -27,8 +26,12 @@ import {
   notifyPomodoroPhaseCompleted,
   preparePomodoroNotifications,
 } from "./pomodoroNotification";
+import type {
+  PersistentPomodoroState,
+  PomodoroPhase,
+  PomodoroSettings,
+} from "./usePersistentPomodoro";
 import { ReviewQueue } from "./ReviewQueue";
-import { getDailyQuote } from "./motivationalQuotes";
 import { StudyReviewHub } from "./StudyReviewHub";
 import { StudyRecommendation } from "./StudyRecommendation";
 import { ExamPriority } from "./ExamPriority";
@@ -38,7 +41,7 @@ import {
   type StudyDayAdjustmentProposal,
 } from "./studyDayAdjustment";
 import { NotesPanel } from "../materials/NotesPanel";
-import { dateKeyForTimezone, displayTimezone } from "../../shared/date";
+import { dateKeyForTimezone } from "../../shared/date";
 import {
   buttonLightClass,
   buttonOutlineLightClass,
@@ -63,21 +66,7 @@ type TodayViewProps = {
   onOpenCards: () => void;
   onOpenQuestions: () => void;
   onOpenSubjectQuestions: (subjectId: string) => void;
-};
-
-type PomodoroPhase = "focus" | "short_break" | "long_break";
-
-type PomodoroSettings = {
-  focusMinutes: number;
-  shortBreakMinutes: number;
-  longBreakMinutes: number;
-};
-
-const POMODORO_STORAGE_KEY = "cursoucon.pomodoro.settings";
-const DEFAULT_POMODORO_SETTINGS: PomodoroSettings = {
-  focusMinutes: 25,
-  shortBreakMinutes: 5,
-  longBreakMinutes: 15,
+  pomodoro: PersistentPomodoroState;
 };
 
 const PdfReader = lazy(() => import("../materials/PdfReader").then(({ PdfReader: Reader }) => ({ default: Reader })));
@@ -93,6 +82,7 @@ export function TodayView({
   onOpenCards,
   onOpenQuestions,
   onOpenSubjectQuestions,
+  pomodoro,
 }: TodayViewProps) {
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
@@ -104,22 +94,31 @@ export function TodayView({
   const [sessionNextSteps, setSessionNextSteps] = useState("");
   const [recoveryMinutes, setRecoveryMinutes] = useState("");
   const [isAdjustmentOpen, setIsAdjustmentOpen] = useState(false);
-  const [quoteOffset, setQuoteOffset] = useState(0);
+  const [confirmingFinish, setConfirmingFinish] = useState(false);
   const [adjustmentMinutes, setAdjustmentMinutes] = useState("60");
   const [adjustmentDate, setAdjustmentDate] = useState("");
   const [adjustmentProposal, setAdjustmentProposal] = useState<StudyDayAdjustmentProposal | null>(null);
   const [isApplyingAdjustment, setIsApplyingAdjustment] = useState(false);
   const [now, setNow] = useState(() => Date.now());
-  const [pomodoroSettings, setPomodoroSettings] = useState(readPomodoroSettings);
-  const [pomodoroPhase, setPomodoroPhase] = useState<PomodoroPhase>("focus");
-  const [pomodoroSecondsLeft, setPomodoroSecondsLeft] = useState(
-    () => pomodoroSettings.focusMinutes * 60,
-  );
-  const [pomodoroRunning, setPomodoroRunning] = useState(false);
-  const [pomodoroLinkedToSession, setPomodoroLinkedToSession] = useState(false);
-  const [pomodoroCompletedFocusCount, setPomodoroCompletedFocusCount] = useState(0);
+  const {
+    settings: pomodoroSettings,
+    setSettings: setPomodoroSettings,
+    phase: pomodoroPhase,
+    setPhase: setPomodoroPhase,
+    secondsLeft: pomodoroSecondsLeft,
+    setSecondsLeft: setPomodoroSecondsLeft,
+    running: pomodoroRunning,
+    setRunning: setPomodoroRunning,
+    linkedToSession: pomodoroLinkedToSession,
+    setLinkedToSession: setPomodoroLinkedToSession,
+    muted: pomodoroMuted,
+    setMuted: setPomodoroMuted,
+    completedFocusCount: pomodoroCompletedFocusCount,
+    setCompletedFocusCount: setPomodoroCompletedFocusCount,
+    message: pomodoroMessage,
+    setMessage: setPomodoroMessage,
+  } = pomodoro;
   const [isPomodoroTransitioning, setIsPomodoroTransitioning] = useState(false);
-  const [pomodoroMessage, setPomodoroMessage] = useState<string | null>(null);
   const [contextTaskId, setContextTaskId] = useState<string | null>(null);
   const [contextNoteDirty, setContextNoteDirty] = useState(false);
   const [contextMaterials, setContextMaterials] = useState<MaterialSummary[]>([]);
@@ -132,12 +131,11 @@ export function TodayView({
   };
   const activeSession = dailyPlan?.activeSession ?? null;
   const cycleSuggestion = dailyPlan?.cycleSuggestion ?? null;
-  const dailyQuote = getDailyQuote(dateKeyForTimezone(timezone), quoteOffset);
   const pendingSyncedStatusRef = useRef<"active" | "paused" | null>(null);
 
   useEffect(() => {
     pendingSyncedStatusRef.current = null;
-    setPomodoroLinkedToSession(false);
+    setConfirmingFinish(false);
   }, [activeSession?.id]);
 
   useEffect(() => {
@@ -227,22 +225,6 @@ export function TodayView({
   }, [activeSession?.id, activeSession?.status]);
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(POMODORO_STORAGE_KEY, JSON.stringify(pomodoroSettings));
-    } catch {
-      // A restricted WebView can disable localStorage without blocking the timer.
-    }
-  }, [pomodoroSettings]);
-
-  useEffect(() => {
-    if (!pomodoroRunning) return;
-    const intervalId = window.setInterval(() => {
-      setPomodoroSecondsLeft((seconds) => Math.max(0, seconds - 1));
-    }, 1000);
-    return () => window.clearInterval(intervalId);
-  }, [pomodoroRunning]);
-
-  useEffect(() => {
     if (!pomodoroLinkedToSession) {
       pendingSyncedStatusRef.current = null;
       return;
@@ -267,6 +249,7 @@ export function TodayView({
     activeSession?.status,
     isPomodoroTransitioning,
     pomodoroLinkedToSession,
+    pomodoroMuted,
     pomodoroPhase,
   ]);
 
@@ -316,12 +299,14 @@ export function TodayView({
             ? "Foco concluído. Começou o intervalo longo."
             : "Foco concluído. Começou o intervalo curto.",
         );
-        notifyPomodoroPhaseCompleted(
-          "Foco concluído",
-          nextPhase === "long_break"
-            ? "Hora do intervalo longo."
-            : "Hora do intervalo curto.",
-        );
+        if (!pomodoroMuted) {
+          notifyPomodoroPhaseCompleted(
+            "Foco concluído",
+            nextPhase === "long_break"
+              ? "Hora do intervalo longo."
+              : "Hora do intervalo curto.",
+          );
+        }
       } else {
         if (pomodoroLinkedToSession && activeSession?.status !== "paused") {
           setPomodoroRunning(false);
@@ -346,10 +331,12 @@ export function TodayView({
         setPomodoroPhase("focus");
         setPomodoroSecondsLeft(pomodoroSettings.focusMinutes * 60);
         setPomodoroMessage("Intervalo concluído. Começou um novo foco.");
-        notifyPomodoroPhaseCompleted(
-          "Intervalo concluído",
-          "O próximo bloco de foco começou.",
-        );
+        if (!pomodoroMuted) {
+          notifyPomodoroPhaseCompleted(
+            "Intervalo concluído",
+            "O próximo bloco de foco começou.",
+          );
+        }
       }
 
       setIsPomodoroTransitioning(false);
@@ -362,6 +349,7 @@ export function TodayView({
     onDataChanged,
     pomodoroCompletedFocusCount,
     pomodoroLinkedToSession,
+    pomodoroMuted,
     pomodoroPhase,
     pomodoroRunning,
     pomodoroSecondsLeft,
@@ -740,27 +728,6 @@ export function TodayView({
         </section>
       )}
 
-      {!activeSession && (
-        <figure className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-card/80 px-5 py-3.5 shadow-xs">
-          <div className="min-w-0 flex-1">
-            <blockquote className="text-xs italic leading-relaxed text-ink sm:text-sm">
-              “{dailyQuote.text}”
-            </blockquote>
-            <figcaption className="mt-1 text-[11px] font-semibold text-muted">
-              — {dailyQuote.author}
-            </figcaption>
-          </div>
-          <button
-            type="button"
-            onClick={() => setQuoteOffset((current) => current + 1)}
-            className={`${buttonQuietClass} shrink-0 px-2.5 py-1 text-[11px]`}
-            title="Ver outra frase motivacional"
-          >
-            ↻ Outra frase
-          </button>
-        </figure>
-      )}
-
       {/* 1. Hero Study Banner - Clean Typography & Tactile Glass Surface */}
       <section className="glass-hero relative overflow-hidden rounded-3xl p-6 text-white shadow-xl lg:p-8 border border-white/12">
         <div className="relative z-10 grid gap-4 max-w-3xl">
@@ -783,21 +750,6 @@ export function TodayView({
               </span>
             )}
           </div>
-
-          {!activeSession && (dailyPlan?.reviews.length ?? 0) > 0 && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300/30 bg-amber-950/20 px-3 py-2.5">
-              <p className="text-xs leading-relaxed text-amber-50">
-                Você tem {dailyPlan?.reviews.length} revisão(ões) vencida(s). Vale recuperar esses pontos antes de avançar para conteúdo novo.
-              </p>
-              <button
-                type="button"
-                className={`${buttonOutlineLightClass} min-h-9 px-3 text-xs`}
-                onClick={() => document.getElementById("review-queue-title")?.scrollIntoView({ behavior: "smooth", block: "center" })}
-              >
-                Ir para revisões
-              </button>
-            </div>
-          )}
 
           {/* Main Title */}
           <div>
@@ -832,18 +784,42 @@ export function TodayView({
                 <button className={buttonPrimaryClass} type="button" onClick={() => void handleResume()} disabled={isBusy}>
                   ▶ Retomar Sessão
                 </button>
-                <button className={buttonOutlineLightClass} type="button" onClick={() => handleFinish("completed")} disabled={isBusy}>
-                  ✓ Concluir Sessão
-                </button>
+                {confirmingFinish ? (
+                  <div className="flex flex-wrap items-center gap-2 rounded-xl border border-emerald-400/40 bg-emerald-950/40 px-3 py-1.5">
+                    <span className="text-xs font-semibold text-emerald-100">Concluir estudo?</span>
+                    <button className={`${buttonPrimaryClass} min-h-8 px-3 py-1 text-xs`} type="button" onClick={() => { setConfirmingFinish(false); void handleFinish("completed"); }} disabled={isBusy}>
+                      Sim, concluir
+                    </button>
+                    <button className={`${buttonOutlineLightClass} min-h-8 px-2.5 py-1 text-xs`} type="button" onClick={() => setConfirmingFinish(false)} disabled={isBusy}>
+                      Cancelar
+                    </button>
+                  </div>
+                ) : (
+                  <button className={buttonOutlineLightClass} type="button" onClick={() => setConfirmingFinish(true)} disabled={isBusy}>
+                    ✓ Concluir Sessão
+                  </button>
+                )}
               </>
             ) : activeSession?.status === "active" ? (
               <>
-                <button className={buttonPrimaryClass} type="button" onClick={() => handleFinish("completed")} disabled={isBusy}>
-                  ✓ Concluir Sessão
-                </button>
                 <button className={buttonOutlineLightClass} type="button" onClick={handlePause} disabled={isBusy}>
                   ⏸ Pausar
                 </button>
+                {confirmingFinish ? (
+                  <div className="flex flex-wrap items-center gap-2 rounded-xl border border-emerald-400/40 bg-emerald-950/40 px-3 py-1.5">
+                    <span className="text-xs font-semibold text-emerald-100">Concluir estudo agora?</span>
+                    <button className={`${buttonPrimaryClass} min-h-8 px-3 py-1 text-xs`} type="button" onClick={() => { setConfirmingFinish(false); void handleFinish("completed"); }} disabled={isBusy}>
+                      Confirmar
+                    </button>
+                    <button className={`${buttonOutlineLightClass} min-h-8 px-2.5 py-1 text-xs`} type="button" onClick={() => setConfirmingFinish(false)} disabled={isBusy}>
+                      Cancelar
+                    </button>
+                  </div>
+                ) : (
+                  <button className={buttonPrimaryClass} type="button" onClick={() => setConfirmingFinish(true)} disabled={isBusy}>
+                    ✓ Concluir Sessão
+                  </button>
+                )}
               </>
             ) : activeTask ? (
                 <button className={buttonPrimaryClass} type="button" onClick={() => handleStart(activeTask)} disabled={isBusy}>
@@ -997,6 +973,19 @@ export function TodayView({
         </div>
       </section>
 
+      {actionError && (
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs text-red-600" role="alert">
+          <span>{actionError}</span>
+          <button type="button" className="shrink-0 font-bold hover:underline" onClick={() => setActionError(null)} aria-label="Fechar aviso de erro">×</button>
+        </div>
+      )}
+      {actionMessage && (
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-xs font-medium text-emerald-700 dark:text-emerald-300" role="status">
+          <span>{actionMessage}</span>
+          <button type="button" className="shrink-0 font-bold hover:underline" onClick={() => setActionMessage(null)} aria-label="Fechar aviso">×</button>
+        </div>
+      )}
+
       {contextTask && (
         <section id="task-study-context" tabIndex={-1} className="grid gap-4 rounded-2xl border border-line bg-card p-5 shadow-xs" aria-labelledby="task-context-title">
           <div className="flex flex-wrap items-start justify-between gap-3">
@@ -1016,71 +1005,36 @@ export function TodayView({
           {!contextLoading && contextTask.materialId && !contextMaterial && !contextError && (
             <p className="text-sm text-muted">O material vinculado não está disponível na biblioteca local.</p>
           )}
-          {contextMaterial?.mimeType === "application/pdf" && !contextMaterial.sourceUrl && (
-            <Suspense fallback={<p className="text-sm text-muted">Abrindo leitor PDF...</p>}>
-              <PdfReader material={contextMaterial} onClose={handleCloseContext} onMaterialUpdated={(updated) =>
-                setContextMaterials((current) => current.map((item) => item.id === updated.id ? updated : item))
-              } />
-            </Suspense>
-          )}
-          {contextMaterial && (contextMaterial.mimeType !== "application/pdf" || contextMaterial.sourceUrl) && (
-            <button type="button" className={`${buttonSecondaryClass} justify-self-start`} onClick={() => void handleOpenExternalMaterial(contextMaterial.id)}>
-              {contextMaterial.sourceUrl ? "Abrir link externo" : "Abrir no aplicativo padrão"}
-            </button>
-          )}
-          {(contextTask.materialId || contextTask.subjectId) && !contextLoading && (
-            <NotesPanel key={contextTask.id} plan={plan} materials={contextMaterials}
-              refreshKey={0} contextMaterialId={contextTask.materialId} contextSubjectId={contextTask.subjectId} onDirtyChange={setContextNoteDirty} />
-          )}
+          <div className={contextMaterial?.mimeType === "application/pdf" && !contextMaterial.sourceUrl && (contextTask.materialId || contextTask.subjectId) && !contextLoading ? "grid items-start gap-4 xl:grid-cols-[minmax(0,1.25fr)_minmax(340px,0.75fr)]" : "grid gap-4"}>
+            {contextMaterial?.mimeType === "application/pdf" && !contextMaterial.sourceUrl && (
+              <Suspense fallback={<p className="text-sm text-muted">Abrindo leitor PDF...</p>}>
+                <PdfReader material={contextMaterial} onClose={handleCloseContext} onMaterialUpdated={(updated) =>
+                  setContextMaterials((current) => current.map((item) => item.id === updated.id ? updated : item))
+                } />
+              </Suspense>
+            )}
+            {contextMaterial && (contextMaterial.mimeType !== "application/pdf" || contextMaterial.sourceUrl) && (
+              <button type="button" className={`${buttonSecondaryClass} justify-self-start`} onClick={() => void handleOpenExternalMaterial(contextMaterial.id)}>
+                {contextMaterial.sourceUrl ? "Abrir link externo" : "Abrir no aplicativo padrão"}
+              </button>
+            )}
+            {(contextTask.materialId || contextTask.subjectId) && !contextLoading && (
+              <NotesPanel
+                key={contextTask.id}
+                plan={plan}
+                materials={contextMaterials}
+                refreshKey={0}
+                contextMaterialId={contextTask.materialId}
+                contextSubjectId={contextTask.subjectId}
+                onDirtyChange={setContextNoteDirty}
+                compact={Boolean(contextMaterial?.mimeType === "application/pdf" && !contextMaterial.sourceUrl)}
+              />
+            )}
+          </div>
         </section>
       )}
 
-      {dailyPlan && plan && <ExamPriority date={dailyPlan.date} plan={plan} dailyPlan={dailyPlan} onOpenPlan={() => onOpenPlan()} />}
-      {dailyPlan && plan && <StudyRecommendation date={dailyPlan.date} plan={plan} onOpenSubject={onOpenSubjectQuestions} />}
-      {dailyPlan && <StudyReviewHub date={dailyPlan.date} reviewCount={dailyPlan.reviews.length} onOpenCards={onOpenCards} onOpenQuestions={onOpenQuestions} />}
-      {dailyPlan && <ReviewQueue reviews={dailyPlan.reviews} onDataChanged={onDataChanged} timezone={timezone} />}
-
-      {/* Daily metrics stay available without delaying the next study action. */}
-      {(tasksToRender.length > 0 || activeSession) && <details className="rounded-2xl border border-line bg-card px-4 py-3 shadow-xs">
-      <summary className="cursor-pointer text-xs font-semibold text-muted">
-        Resumo do dia · {completedTaskCount} de {tasksToRender.length} estudos concluídos · {plannedMinutes} min planejados
-      </summary>
-      <div className="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
-        <div className="glass-card rounded-2xl p-4 shadow-xs hover:border-blue-500/40 hover:-translate-y-0.5 transition-all duration-150 ease-out cursor-default">
-          <p className="text-xs font-semibold text-muted">Estudos de hoje</p>
-          <p className="mt-1 font-heading text-xl font-extrabold text-ink tabular-nums">{tasksToRender.length}</p>
-          <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-paper-deep">
-            <div
-              className="h-full rounded-full bg-blue-600 transition-all duration-300"
-              style={{ width: `${taskProgressPercent}%` }}
-            />
-          </div>
-          <p className="mt-2 text-[11px] text-muted">{taskProgressPercent}% concluído</p>
-        </div>
-
-        <div className="glass-card rounded-2xl p-4 shadow-xs hover:border-blue-500/40 hover:-translate-y-0.5 transition-all duration-150 ease-out cursor-default">
-          <p className="text-xs font-semibold text-muted">Estudos concluídos</p>
-          <p className="mt-1 font-heading text-xl font-extrabold text-ink tabular-nums">{completedTaskCount}</p>
-          <p className="mt-2 text-[11px] text-muted font-semibold">Atualizado pelo plano local</p>
-        </div>
-
-        <div className="glass-card rounded-2xl p-4 shadow-xs hover:border-blue-500/40 hover:-translate-y-0.5 transition-all duration-150 ease-out cursor-default">
-          <p className="text-xs font-semibold text-muted">Tempo Planejado</p>
-          <p className="mt-1 font-heading text-xl font-extrabold text-ink tabular-nums">{plannedMinutes} min</p>
-          <p className="mt-2 text-[11px] text-muted font-medium">Soma das tarefas do dia</p>
-        </div>
-
-        <div className="glass-card rounded-2xl p-4 shadow-xs hover:border-blue-500/40 hover:-translate-y-0.5 transition-all duration-150 ease-out cursor-default">
-          <p className="text-xs font-semibold text-muted">Sessão Atual</p>
-          <p className="mt-1 font-heading text-xl font-extrabold text-ink tabular-nums">
-            {activeSession ? formatDuration(getElapsedSeconds(activeSession, now)) : "Nenhuma"}
-          </p>
-          <p className="mt-2 text-[11px] text-muted">Tempo efetivo em andamento</p>
-        </div>
-      </div>
-      </details>}
-
-      {/* 3. Main Dashboard Body - Tasks & Utility Panel */}
+      {/* 2. Main Dashboard Body - Tasks & Pomodoro above the fold */}
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1.2fr)_minmax(300px,.8fr)]">
         {/* Task List Container */}
         <section className="rounded-2xl border border-line bg-card p-5 lg:p-6 shadow-xs">
@@ -1111,9 +1065,6 @@ export function TodayView({
               )}
             </div>
           </div>
-
-          {actionError && <p className="mt-4 rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-600">{actionError}</p>}
-          {actionMessage && <p className="mt-4 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-600 font-medium">{actionMessage}</p>}
 
           {isAdjustmentOpen && (
             <section className="mt-4 grid gap-3 rounded-xl border border-blue-500/25 bg-blue-500/5 p-4" aria-labelledby="time-adjustment-title">
@@ -1229,19 +1180,6 @@ export function TodayView({
 
         {/* Right Utility Cards */}
         <div className="grid gap-4 content-start">
-          {/* Local Storage & System Info */}
-          <details className="rounded-2xl border border-line bg-card px-4 py-3 shadow-xs">
-            <summary className="cursor-pointer text-xs font-semibold text-muted">Sobre este espaço e seus dados</summary>
-            <div className="mt-3 grid gap-2.5 text-xs text-muted">
-              <div className="font-semibold text-ink">Seus dados ficam neste computador.</div>
-              <div className="flex items-center justify-between border-b border-line pb-2">
-                <span>Data do Plano:</span>
-                <span className="font-semibold text-ink">{formatToday(timezone)}</span>
-              </div>
-              <span>O app funciona sem internet; seus dados ficam neste computador.</span>
-            </div>
-          </details>
-
           <section className="rounded-2xl border border-line bg-card p-5 shadow-xs" aria-labelledby="pomodoro-title">
             <div className="flex items-start justify-between gap-3">
               <div>
@@ -1368,6 +1306,15 @@ export function TodayView({
               >
                 Reiniciar
               </button>
+              <button
+                type="button"
+                className={`${buttonQuietClass} min-h-9 px-3 text-xs`}
+                onClick={() => setPomodoroMuted((muted) => !muted)}
+                aria-pressed={pomodoroMuted}
+                title={pomodoroMuted ? "Ativar som ao fim do ciclo" : "Silenciar som ao fim do ciclo"}
+              >
+                {pomodoroMuted ? "🔇 Sem som" : "🔊 Som ativo"}
+              </button>
             </div>
 
             <p className="mt-3 text-[11px] leading-relaxed text-muted">
@@ -1376,6 +1323,51 @@ export function TodayView({
           </section>
         </div>
       </div>
+
+      {/* 3. Revisões, prioridades e resumo do dia */}
+      {dailyPlan && plan && <ExamPriority date={dailyPlan.date} plan={plan} dailyPlan={dailyPlan} onOpenPlan={() => onOpenPlan()} />}
+      {dailyPlan && plan && <StudyRecommendation date={dailyPlan.date} plan={plan} onOpenSubject={onOpenSubjectQuestions} />}
+      {dailyPlan && (
+        <div className="grid gap-4">
+          <StudyReviewHub date={dailyPlan.date} reviewCount={dailyPlan.reviews.length} onOpenCards={onOpenCards} onOpenQuestions={onOpenQuestions} />
+          <ReviewQueue reviews={dailyPlan.reviews} onDataChanged={onDataChanged} timezone={timezone} />
+        </div>
+      )}
+
+      {(tasksToRender.length > 0 || activeSession) && (
+        <details className="rounded-2xl border border-line bg-card px-4 py-3 shadow-xs">
+          <summary className="cursor-pointer text-xs font-semibold text-muted">
+            Resumo do dia · {completedTaskCount} de {tasksToRender.length} estudos concluídos · {plannedMinutes} min planejados
+          </summary>
+          <div className="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
+            <div className="glass-card rounded-2xl p-4 shadow-xs">
+              <p className="text-xs font-semibold text-muted">Estudos de hoje</p>
+              <p className="mt-1 font-heading text-xl font-extrabold text-ink tabular-nums">{tasksToRender.length}</p>
+              <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-paper-deep">
+                <div className="h-full rounded-full bg-blue-600 transition-all duration-300" style={{ width: `${taskProgressPercent}%` }} />
+              </div>
+              <p className="mt-2 text-[11px] text-muted">{taskProgressPercent}% concluído</p>
+            </div>
+            <div className="glass-card rounded-2xl p-4 shadow-xs">
+              <p className="text-xs font-semibold text-muted">Estudos concluídos</p>
+              <p className="mt-1 font-heading text-xl font-extrabold text-ink tabular-nums">{completedTaskCount}</p>
+              <p className="mt-2 text-[11px] text-muted font-semibold">Atualizado pelo plano local</p>
+            </div>
+            <div className="glass-card rounded-2xl p-4 shadow-xs">
+              <p className="text-xs font-semibold text-muted">Tempo Planejado</p>
+              <p className="mt-1 font-heading text-xl font-extrabold text-ink tabular-nums">{plannedMinutes} min</p>
+              <p className="mt-2 text-[11px] text-muted font-medium">Soma das tarefas do dia</p>
+            </div>
+            <div className="glass-card rounded-2xl p-4 shadow-xs">
+              <p className="text-xs font-semibold text-muted">Sessão Atual</p>
+              <p className="mt-1 font-heading text-xl font-extrabold text-ink tabular-nums">
+                {activeSession ? formatDuration(getElapsedSeconds(activeSession, now)) : "Nenhuma"}
+              </p>
+              <p className="mt-2 text-[11px] text-muted">Tempo efetivo em andamento</p>
+            </div>
+          </div>
+        </details>
+      )}
     </div>
   );
 }
@@ -1455,38 +1447,49 @@ function TaskCard({
         </div>
       </div>
 
-      {!isCompleted && !isActive && <details className="self-start">
-        <summary className="cursor-pointer list-none text-xs font-semibold text-muted">Mais opções</summary>
-        <div className="mt-2 flex flex-wrap items-center gap-2">
-          <button type="button" onClick={() => setIsEditingDate((editing) => !editing)} disabled={isBusy}
-            className={`${buttonQuietClass} px-2.5 py-1.5 text-xs`}>
-            {isEditingDate ? "Cancelar reagendamento" : "Reagendar"}
-          </button>
-          <button type="button" onClick={onSkip} disabled={isBusy} className={`${buttonQuietClass} px-2.5 py-1.5 text-xs`}>
-            Pular tarefa
-          </button>
-          <button type="button" onClick={onStart} disabled={isBusy} className={`${buttonQuietClass} px-2.5 py-1.5 text-xs`}>
-            {isNextAction ? "Começar este estudo" : "Começar estudo"}
+      {!isCompleted && !isActive && (
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={onStart}
+            disabled={isBusy}
+            className={`${isNextAction ? buttonPrimaryClass : buttonSecondaryClass} min-h-9 px-3 py-1.5 text-xs`}
+          >
+            ▶ {isNextAction ? "Começar agora" : "Começar"}
           </button>
           {(task.materialId || task.subjectId) && (
-            <button type="button" className={`${buttonQuietClass} px-2.5 py-1.5 text-xs`} onClick={onOpenContext}>
-              Abrir material e notas
+            <button type="button" className={`${buttonQuietClass} min-h-9 px-2.5 py-1.5 text-xs`} onClick={onOpenContext}>
+              Material e notas
             </button>
           )}
+          <details className="self-start">
+            <summary className="cursor-pointer list-none px-2 py-1.5 text-xs font-semibold text-muted hover:text-ink">
+              Mais opções ▾
+            </summary>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <button type="button" onClick={() => setIsEditingDate((editing) => !editing)} disabled={isBusy}
+                className={`${buttonQuietClass} px-2.5 py-1.5 text-xs`}>
+                {isEditingDate ? "Cancelar reagendamento" : "Reagendar"}
+              </button>
+              <button type="button" onClick={onSkip} disabled={isBusy} className={`${buttonQuietClass} px-2.5 py-1.5 text-xs`}>
+                Pular tarefa
+              </button>
+            </div>
+            {isEditingDate && (
+              <div className="mt-2 flex items-center gap-2 border-t border-line pt-2.5">
+                <label className="grid gap-1 text-xs font-semibold text-muted">
+                  Nova data
+                  <input type="date" value={newDate} onChange={(e) => setNewDate(e.target.value)} className={`${inputClass} w-auto px-2.5 py-1 text-xs`} />
+                </label>
+                <button type="button" disabled={isBusy || !newDate} onClick={async () => { if (await onReschedule(newDate)) setIsEditingDate(false); }}
+                  className={`${buttonSecondaryClass} mt-4 px-3 py-1.5 text-xs`}>
+                  Salvar data
+                </button>
+              </div>
+            )}
+          </details>
         </div>
-        {isEditingDate && (
-          <div className="mt-2 flex items-center gap-2 border-t border-line pt-2.5">
-            <label className="grid gap-1 text-xs font-semibold text-muted">
-              Nova data
-              <input type="date" value={newDate} onChange={(e) => setNewDate(e.target.value)} className={`${inputClass} w-auto px-2.5 py-1 text-xs`} />
-            </label>
-            <button type="button" disabled={isBusy || !newDate} onClick={async () => { if (await onReschedule(newDate)) setIsEditingDate(false); }}
-              className={`${buttonSecondaryClass} mt-4 px-3 py-1.5 text-xs`}>
-              Salvar data
-            </button>
-          </div>
-        )}
-      </details>}
+      )}
       {(isCompleted || isActive) && (task.materialId || task.subjectId) && (
         <button type="button" className={`${buttonQuietClass} self-start px-2.5 py-1.5 text-xs`} onClick={onOpenContext}>
           Abrir material e notas
@@ -1563,40 +1566,6 @@ function getPomodoroPhaseSeconds(
 ): number {
   if (phase === "focus") return settings.focusMinutes * 60;
   return (phase === "short_break" ? settings.shortBreakMinutes : settings.longBreakMinutes) * 60;
-}
-
-function readPomodoroSettings(): PomodoroSettings {
-  try {
-    const stored = window.localStorage.getItem(POMODORO_STORAGE_KEY);
-    if (!stored) return DEFAULT_POMODORO_SETTINGS;
-    const parsed: unknown = JSON.parse(stored);
-    if (!isPomodoroSettings(parsed)) return DEFAULT_POMODORO_SETTINGS;
-    return parsed;
-  } catch {
-    return DEFAULT_POMODORO_SETTINGS;
-  }
-}
-
-function isPomodoroSettings(value: unknown): value is PomodoroSettings {
-  if (typeof value !== "object" || value === null) return false;
-  const record = value as Record<string, unknown>;
-  return (
-    typeof record.focusMinutes === "number" &&
-    [15, 25, 50].includes(record.focusMinutes) &&
-    typeof record.shortBreakMinutes === "number" &&
-    [5, 10].includes(record.shortBreakMinutes) &&
-    typeof record.longBreakMinutes === "number" &&
-    [15, 20, 30].includes(record.longBreakMinutes)
-  );
-}
-
-function formatToday(timezone: string): string {
-  return new Intl.DateTimeFormat("pt-BR", {
-    weekday: "long",
-    day: "numeric",
-    month: "long",
-    timeZone: displayTimezone(timezone),
-  }).format(new Date());
 }
 
 function getElapsedSeconds(session: StudySessionSummary, now: number): number {

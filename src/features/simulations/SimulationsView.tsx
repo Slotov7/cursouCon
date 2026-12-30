@@ -6,12 +6,14 @@ import {
   createStudyTask,
   finishSimulation,
   getDesktopErrorMessage,
+  getNotebookEntries,
   getSimulation,
   getSimulationResult,
   getSimulations,
   getQuestions,
   pauseSimulation,
   resumeSimulation,
+  setNotebookEntry,
   startSimulation,
 } from "../../shared/desktop/commands";
 import type {
@@ -479,6 +481,16 @@ export function SimulationsView({ plan, refreshKey, timezone, onOpenQuestions, o
                 <div>
                   <p id="simulation-distribution-title" className="text-xs font-bold text-ink">Distribuição por assunto</p>
                   <p className="mt-1 text-xs leading-relaxed text-muted">Sem escolher assuntos, o simulado usa todas as questões disponíveis. Se personalizar, a soma das quantidades precisa bater com o total.</p>
+                  {distribution.length > 0 && (() => {
+                    const targetTotal = Number.parseInt(questionCount, 10) || 0;
+                    const distributedTotal = distribution.reduce((sum, row) => sum + (Number.parseInt(row.questionCount, 10) || 0), 0);
+                    const diff = targetTotal - distributedTotal;
+                    return (
+                      <p className={`mt-1.5 text-xs font-semibold ${diff === 0 ? "text-emerald-600" : "text-amber-600"}`}>
+                        Soma atual: {distributedTotal} de {targetTotal} questões {diff === 0 ? "✓" : diff > 0 ? `(faltam ${diff})` : `(${Math.abs(diff)} acima do total)`}
+                      </p>
+                    );
+                  })()}
                 </div>
                 <button type="button" className={buttonSecondaryClass} onClick={addDistributionRow} disabled={availableSubjects.length === distribution.length}>+ Adicionar assunto</button>
               </div>
@@ -519,7 +531,8 @@ export function SimulationsView({ plan, refreshKey, timezone, onOpenQuestions, o
         </section>
       )}
 
-      <div className={`grid gap-6 ${simulations.length > 0 ? "xl:grid-cols-[280px_minmax(0,1fr)]" : ""}`}>
+      <div className={`grid gap-6 ${simulations.length > 0 && detail?.simulation.status !== "in_progress" ? "xl:grid-cols-[280px_minmax(0,1fr)]" : ""}`}>
+        {detail?.simulation.status !== "in_progress" && (
         <section className="grid content-start gap-3 rounded-2xl border border-line bg-card p-4 shadow-xs" aria-labelledby="simulation-list-title">
           <div className="flex items-center justify-between gap-3">
             <div>
@@ -569,6 +582,7 @@ export function SimulationsView({ plan, refreshKey, timezone, onOpenQuestions, o
             <button type="button" className={`${buttonSecondaryClass} w-full`} onClick={() => setRetryVersion((version) => version + 1)}>Tentar novamente</button>
           )}
         </section>
+        )}
 
         {simulations.length > 0 && <section className="min-w-0">
           {isDetailLoading ? (
@@ -627,17 +641,20 @@ function SimulationRunner({
   recoveryAddedSubjectIds,
 }: SimulationRunnerProps) {
   const [clockNow, setClockNow] = useState(() => Date.now());
+  const [confirmingFinish, setConfirmingFinish] = useState(false);
   const finishRequested = useRef(false);
   const { simulation } = detail;
   const canAnswer = simulation.status === "in_progress";
   const canPause = canAnswer && simulation.mode === "training";
   const canFinish = simulation.status === "in_progress" || simulation.status === "paused";
+  const unansweredCount = Math.max(0, simulation.questionCount - simulation.answeredCount);
   const remainingSeconds = simulation.status === "in_progress" && simulation.endsAt
     ? Math.ceil((parseStoredTimestamp(simulation.endsAt).getTime() - clockNow) / 1000)
     : null;
 
   useEffect(() => {
     finishRequested.current = false;
+    setConfirmingFinish(false);
     setClockNow(Date.now());
   }, [simulation.id, simulation.status, simulation.endsAt]);
 
@@ -652,6 +669,35 @@ function SimulationRunner({
     finishRequested.current = true;
     onAction("finish");
   }, [busyAction, canFinish, onAction, remainingSeconds]);
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.ctrlKey || event.metaKey || event.altKey || busyAction !== null) return;
+      const target = event.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) {
+        return;
+      }
+      if (event.key === "ArrowLeft" && currentQuestionIndex > 0) {
+        event.preventDefault();
+        onSelectQuestion(currentQuestionIndex - 1);
+        return;
+      }
+      if (event.key === "ArrowRight" && currentQuestionIndex < detail.questions.length - 1) {
+        event.preventDefault();
+        onSelectQuestion(currentQuestionIndex + 1);
+        return;
+      }
+      if (!canAnswer || !currentQuestion) return;
+      const upper = event.key.toUpperCase();
+      const matched = currentQuestion.options.find((option) => formatSimulationOptionKey(option.key) === upper);
+      if (matched) {
+        event.preventDefault();
+        onSelectAnswer(currentQuestion.selectedKey === matched.key ? null : matched.key);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [busyAction, canAnswer, currentQuestion, currentQuestionIndex, detail.questions.length, onSelectAnswer, onSelectQuestion]);
 
   return (
     <div className="grid gap-4">
@@ -669,9 +715,43 @@ function SimulationRunner({
             {simulation.status === "draft" && <button type="button" className={buttonPrimaryClass} onClick={() => onAction("start")} disabled={busyAction !== null}>{busyAction === "start" ? "Iniciando..." : "Começar"}</button>}
             {simulation.status === "paused" && <button type="button" className={buttonPrimaryClass} onClick={() => onAction("resume")} disabled={busyAction !== null}>{busyAction === "resume" ? "Retomando..." : "Retomar"}</button>}
             {canPause && <button type="button" className={buttonSecondaryClass} onClick={() => onAction("pause")} disabled={busyAction !== null}>{busyAction === "pause" ? "Pausando..." : "Pausar"}</button>}
-            {canFinish && <button type="button" className={buttonSecondaryClass} onClick={() => onAction("finish")} disabled={busyAction !== null}>{busyAction === "finish" ? "Finalizando..." : "Finalizar"}</button>}
+            {canFinish && !confirmingFinish && (
+              <button type="button" className={buttonSecondaryClass} onClick={() => setConfirmingFinish(true)} disabled={busyAction !== null}>
+                {busyAction === "finish" ? "Finalizando..." : "Finalizar"}
+              </button>
+            )}
           </div>
         </div>
+        {canFinish && confirmingFinish && (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-xs" role="alert">
+            <p className="font-semibold text-ink">
+              {unansweredCount > 0
+                ? `Você ainda tem ${unansweredCount} questão(ões) em branco. Deseja finalizar e corrigir o simulado agora?`
+                : "Todas as questões foram respondidas. Deseja finalizar e liberar o gabarito agora?"}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                className={`${buttonPrimaryClass} px-3 py-1.5 text-xs`}
+                disabled={busyAction !== null}
+                onClick={() => {
+                  setConfirmingFinish(false);
+                  onAction("finish");
+                }}
+              >
+                Confirmar finalização
+              </button>
+              <button
+                type="button"
+                className={`${buttonQuietClass} px-3 py-1.5 text-xs`}
+                disabled={busyAction !== null}
+                onClick={() => setConfirmingFinish(false)}
+              >
+                Continuar prova
+              </button>
+            </div>
+          </div>
+        )}
         <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
           <Metric label="Questões" value={`${simulation.answeredCount}/${simulation.questionCount}`} />
            <Metric label="Peso do erro" value={formatNumber(simulation.negativePoints)} />
@@ -699,6 +779,28 @@ function SimulationRunner({
             {detail.questions.map((question, index) => {
               const isCurrent = index === currentQuestionIndex;
               const isAnswered = question.selectedKey !== null;
+              const statusLabel =
+                question.result === "correct"
+                  ? "✓ Certa"
+                  : question.result === "incorrect"
+                    ? "✕ Errada"
+                    : question.result === "blank"
+                      ? "○ Branco"
+                      : question.result === "annulled"
+                        ? "Anulada"
+                        : isAnswered
+                          ? "Salva"
+                          : "Em branco";
+              const statusTone =
+                question.result === "correct"
+                  ? "text-emerald-600 font-semibold"
+                  : question.result === "incorrect"
+                    ? "text-red-600 font-semibold"
+                    : question.result === "annulled"
+                      ? "text-amber-600 font-semibold"
+                      : isAnswered
+                        ? "text-emerald-600"
+                        : "text-muted/60";
               return (
                 <button
                   key={question.questionId}
@@ -709,7 +811,7 @@ function SimulationRunner({
                   aria-current={isCurrent ? "step" : undefined}
                 >
                   <span className="font-bold">Questão {index + 1}</span>
-                  <span className={isAnswered ? "text-emerald-600" : "text-muted/60"}>{isAnswered ? "Salva" : "Em branco"}</span>
+                  <span className={statusTone}>{statusLabel}</span>
                 </button>
               );
             })}
@@ -746,6 +848,12 @@ type QuestionPanelProps = {
   onSelectQuestion: (index: number) => void;
 };
 
+function formatSimulationOptionKey(key: string): string {
+  if (key === "true") return "C";
+  if (key === "false") return "E";
+  return key.toUpperCase();
+}
+
 function QuestionPanel({
   question,
   index,
@@ -756,6 +864,7 @@ function QuestionPanel({
   onSelectQuestion,
 }: QuestionPanelProps) {
   const isFinished = question.answerKey !== null || question.result !== null;
+  const formattedAnswerKey = question.answerKey ? formatSimulationOptionKey(question.answerKey) : null;
   return (
     <div className="grid gap-5">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-4">
@@ -763,7 +872,28 @@ function QuestionPanel({
           <Eyebrow>Questão {index + 1} de {total}</Eyebrow>
           <p className="mt-1 text-xs text-muted">{question.subjectName ?? "Sem assunto"} · peso {formatNumber(question.weight)}</p>
         </div>
-        {isSaving && <span className="text-xs font-semibold text-blue-600">Salvando resposta...</span>}
+        <div className="flex items-center gap-2">
+          {isFinished && question.result && (
+            <span
+              className={`rounded-full px-2.5 py-1 text-xs font-bold ${
+                question.result === "correct"
+                  ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                  : question.result === "incorrect"
+                    ? "bg-red-500/15 text-red-700 dark:text-red-300"
+                    : "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+              }`}
+            >
+              {question.result === "correct"
+                ? "✓ Você acertou"
+                : question.result === "incorrect"
+                  ? `✕ Errou${formattedAnswerKey ? ` · Gabarito: ${formattedAnswerKey}` : ""}`
+                  : question.result === "annulled"
+                    ? "Questão anulada"
+                    : `Em branco${formattedAnswerKey ? ` · Gabarito: ${formattedAnswerKey}` : ""}`}
+            </span>
+          )}
+          {isSaving && <span className="text-xs font-semibold text-blue-600">Salvando resposta...</span>}
+        </div>
       </div>
       <div className="prose prose-sm max-w-none text-ink dark:prose-invert">
         <MarkdownContent source={question.statementMarkdown} />
@@ -771,6 +901,22 @@ function QuestionPanel({
       <div className="grid gap-2.5" role="radiogroup" aria-label="Alternativas">
         {question.options.map((option) => {
           const selected = question.selectedKey === option.key;
+          const isOfficialAnswer = isFinished && question.answerKey === option.key;
+          const isWrongSelection = isFinished && selected && question.answerKey !== null && question.answerKey !== option.key;
+          const buttonStyle = isOfficialAnswer
+            ? "border-emerald-500 bg-emerald-500/10 text-ink"
+            : isWrongSelection
+              ? "border-red-500 bg-red-500/10 text-ink"
+              : selected
+                ? "border-blue-500 bg-blue-500/10 text-ink"
+                : "border-line bg-paper/60 text-ink hover:border-blue-400/60 hover:bg-blue-500/5";
+          const badgeStyle = isOfficialAnswer
+            ? "border-emerald-600 bg-emerald-600 text-white"
+            : isWrongSelection
+              ? "border-red-600 bg-red-600 text-white"
+              : selected
+                ? "border-blue-600 bg-blue-600 text-white"
+                : "border-line bg-card text-muted";
           return (
             <button
               key={option.key}
@@ -779,16 +925,38 @@ function QuestionPanel({
               aria-checked={selected}
               disabled={!canAnswer || isSaving}
               onClick={() => onSelectAnswer(selected ? null : option.key)}
-              className={`flex items-start gap-3 rounded-xl border p-3.5 text-left text-sm transition-colors ${selected ? "border-blue-500 bg-blue-500/10 text-ink" : "border-line bg-paper/60 text-ink hover:border-blue-400/60 hover:bg-blue-500/5"}`}
+              className={`flex items-start justify-between gap-3 rounded-xl border p-3.5 text-left text-sm transition-colors ${buttonStyle}`}
             >
-              <span className={`grid size-6 shrink-0 place-items-center rounded-full border text-xs font-bold ${selected ? "border-blue-600 bg-blue-600 text-white" : "border-line bg-card text-muted"}`}>{option.key}</span>
-              <span className="leading-relaxed">{option.text}</span>
+              <span className="flex items-start gap-3">
+                <span className={`grid size-6 shrink-0 place-items-center rounded-full border text-xs font-bold ${badgeStyle}`}>
+                  {formatSimulationOptionKey(option.key)}
+                </span>
+                <span className="leading-relaxed">{option.text}</span>
+              </span>
+              {isOfficialAnswer && (
+                <span className="shrink-0 rounded-full bg-emerald-600/15 px-2 py-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+                  Gabarito
+                </span>
+              )}
+              {isWrongSelection && (
+                <span className="shrink-0 rounded-full bg-red-600/15 px-2 py-0.5 text-[11px] font-bold text-red-700 dark:text-red-300">
+                  Sua resposta
+                </span>
+              )}
             </button>
           );
         })}
       </div>
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4 text-xs text-muted">
-        <span>{canAnswer ? "Clique em uma alternativa para salvar a resposta." : isFinished ? "Gabarito liberado após a finalização." : "Comece o simulado para responder."}</span>
+        <span>
+          {canAnswer
+            ? "Clique ou use o teclado (A–E / C–E e ← →) para responder e avançar."
+            : isFinished
+              ? formattedAnswerKey
+                ? `Gabarito oficial: ${formattedAnswerKey}.`
+                : "Simulado finalizado."
+              : "Comece o simulado para responder."}
+        </span>
         <div className="flex gap-2">
           <button type="button" className={buttonQuietClass} onClick={() => onSelectQuestion(Math.max(0, index - 1))} disabled={isSaving || index === 0}>Anterior</button>
           <button type="button" className={buttonSecondaryClass} onClick={() => onSelectQuestion(Math.min(total - 1, index + 1))} disabled={isSaving || index >= total - 1}>Próxima</button>
@@ -815,12 +983,64 @@ function ResultPanel({
   recoveryBusySubjectId: string | null;
   recoveryAddedSubjectIds: Set<string>;
 }) {
+  const [sendingErrors, setSendingErrors] = useState(false);
+  const [errorsSentMessage, setErrorsSentMessage] = useState<string | null>(null);
+  const incorrectQuestions = result.detail.questions.filter((q) => q.result === "incorrect");
+
+  const handleSendErrorsToNotebook = async () => {
+    if (sendingErrors || incorrectQuestions.length === 0) return;
+    setSendingErrors(true);
+    setErrorsSentMessage(null);
+    try {
+      const existing = await getNotebookEntries("error-notebook");
+      const existingIds = new Set(existing.map((entry) => entry.questionId));
+      let addedCount = 0;
+      for (const question of incorrectQuestions) {
+        if (existingIds.has(question.questionId)) continue;
+        await setNotebookEntry({
+          notebookId: "error-notebook",
+          questionId: question.questionId,
+          included: true,
+          reason: null,
+          observation: null,
+        });
+        addedCount += 1;
+      }
+      setErrorsSentMessage(
+        addedCount > 0
+          ? `${addedCount} questão(ões) errada(s) enviada(s) ao Caderno de Erros.`
+          : "Todas as questões erradas deste simulado já estavam no Caderno de Erros.",
+      );
+    } catch (operationError: unknown) {
+      setErrorsSentMessage(`Erro ao enviar: ${getDesktopErrorMessage(operationError)}`);
+    } finally {
+      setSendingErrors(false);
+    }
+  };
+
   return (
     <section className="grid gap-4 rounded-2xl border border-emerald-500/30 bg-emerald-500/5 p-5 shadow-xs" aria-labelledby="simulation-result-title">
-      <div>
-        <Eyebrow>Resultado local</Eyebrow>
-        <h3 id="simulation-result-title" className="mt-1 font-heading text-lg font-bold text-ink">Diagnóstico da prova</h3>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <Eyebrow>Resultado local</Eyebrow>
+          <h3 id="simulation-result-title" className="mt-1 font-heading text-lg font-bold text-ink">Diagnóstico da prova</h3>
+        </div>
+        {incorrectQuestions.length > 0 && (
+          <button
+            type="button"
+            className={`${buttonSecondaryClass} px-3 py-1.5 text-xs`}
+            disabled={sendingErrors}
+            onClick={() => void handleSendErrorsToNotebook()}
+          >
+            {sendingErrors ? "Enviando..." : `Enviar ${incorrectQuestions.length} erro(s) ao Caderno de Erros`}
+          </button>
+        )}
       </div>
+      {errorsSentMessage && (
+        <p className="rounded-xl border border-emerald-500/25 bg-card/80 px-3 py-2 text-xs font-medium text-ink" role="status">
+          {errorsSentMessage}
+        </p>
+      )}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
         <Metric label="Pontuação" value={formatNumber(result.score)} />
         <Metric label="Percentual" value={result.percentage === null ? "-" : `${formatNumber(result.percentage)}%`} />

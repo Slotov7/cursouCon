@@ -82,6 +82,19 @@ impl NoteStore for LocalWorkspaceStore {
             .map_err(|error| map_database_error("confirmar gravação da nota", error))?;
         Ok(summary)
     }
+
+    fn delete_note(&self, note_id: &str) -> Result<(), WorkspaceError> {
+        let connection = self.active_database()?;
+        let changed = connection
+            .execute("DELETE FROM notes WHERE id = ?1", params![note_id])
+            .map_err(|error| map_database_error("excluir nota", error))?;
+        if changed == 0 {
+            return Err(WorkspaceError::InvalidInput(
+                "A nota escolhida não existe mais.".to_string(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 fn load_notes(connection: &Connection) -> Result<Vec<NoteSummary>, WorkspaceError> {
@@ -275,6 +288,12 @@ mod tests {
         assert_eq!(updated.title, "TCP revisado");
         assert_eq!(notes[0].content_markdown, "# Handshake\n\n- SYN");
         assert_eq!(notes[0].subject_name.as_deref(), Some("Redes"));
+
+        store
+            .delete_note(&created.id)
+            .expect("a nota deve ser excluída");
+        assert!(store.list_notes().expect("ler após exclusão").is_empty());
+        assert!(store.delete_note(&created.id).is_err());
 
         let _ = fs::remove_dir_all(workspace_path);
         let _ = fs::remove_dir_all(app_data_dir);

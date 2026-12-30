@@ -580,6 +580,10 @@ mod tests {
     use crate::domain::note::SaveNoteInput;
     use std::fs;
 
+    fn hash_bytes(bytes: &[u8]) -> String {
+        format!("{:x}", Sha256::digest(bytes))
+    }
+
     #[test]
     fn exports_data_notes_and_verified_material_blob() {
         let workspace_path =

@@ -15,6 +15,20 @@ pub struct CreateDiscursiveQuestionInput {
 }
 
 #[derive(Debug, Clone)]
+pub struct UpdateDiscursiveQuestionInput {
+    pub id: String,
+    pub statement_markdown: String,
+    pub reference_markdown: Option<String>,
+    pub rubric_markdown: Option<String>,
+    pub source_name: Option<String>,
+    pub board: Option<String>,
+    pub organization: Option<String>,
+    pub role: Option<String>,
+    pub exam_year: Option<i64>,
+    pub subject_id: Option<String>,
+}
+
+#[derive(Debug, Clone)]
 pub struct AnswerDiscursiveQuestionInput {
     pub question_id: String,
     pub response_markdown: String,
@@ -76,6 +90,39 @@ pub fn normalize_create_discursive_input(
     })
 }
 
+pub fn normalize_update_discursive_input(
+    input: UpdateDiscursiveQuestionInput,
+) -> Result<UpdateDiscursiveQuestionInput, String> {
+    let id = normalize_id(&input.id, "A questão")?;
+    let normalized = normalize_create_discursive_input(CreateDiscursiveQuestionInput {
+        statement_markdown: input.statement_markdown,
+        reference_markdown: input.reference_markdown,
+        rubric_markdown: input.rubric_markdown,
+        source_name: input.source_name,
+        board: input.board,
+        organization: input.organization,
+        role: input.role,
+        exam_year: input.exam_year,
+        subject_id: input.subject_id,
+    })?;
+    Ok(UpdateDiscursiveQuestionInput {
+        id,
+        statement_markdown: normalized.statement_markdown,
+        reference_markdown: normalized.reference_markdown,
+        rubric_markdown: normalized.rubric_markdown,
+        source_name: normalized.source_name,
+        board: normalized.board,
+        organization: normalized.organization,
+        role: normalized.role,
+        exam_year: normalized.exam_year,
+        subject_id: normalized.subject_id,
+    })
+}
+
+pub fn normalize_discursive_id(value: &str) -> Result<String, String> {
+    normalize_id(value, "A questão")
+}
+
 pub fn normalize_answer_discursive_input(
     input: AnswerDiscursiveQuestionInput,
 ) -> Result<AnswerDiscursiveQuestionInput, String> {
@@ -100,7 +147,11 @@ fn normalize_required_markdown(value: String, label: &str) -> Result<String, Str
     if normalized.is_empty() {
         return Err(format!("{label} é obrigatório."));
     }
-    if normalized.chars().count() > 50_000 || normalized.chars().any(char::is_control) {
+    if normalized.chars().count() > 50_000
+        || normalized.chars().any(|character| {
+            character.is_control() && character != '\n' && character != '\r' && character != '\t'
+        })
+    {
         return Err(format!("{label} é inválido ou longo demais."));
     }
     Ok(normalized.to_string())
@@ -110,9 +161,11 @@ fn normalize_optional_markdown(
     value: Option<String>,
     label: &str,
 ) -> Result<Option<String>, String> {
-    value
-        .map(|content| normalize_required_markdown(content, label))
-        .transpose()
+    match value {
+        None => Ok(None),
+        Some(content) if content.trim().is_empty() => Ok(None),
+        Some(content) => normalize_required_markdown(content, label).map(Some),
+    }
 }
 
 fn normalize_optional_text(

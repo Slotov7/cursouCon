@@ -12,6 +12,7 @@ import type { AppPreferences, DailyPlan, StudyPlan, WorkspaceSummary } from "../
 import { useThemePreference } from "../shared/ui/theme";
 import { dateKeyForTimezone } from "../shared/date";
 import { TodayView } from "../features/today/TodayView";
+import { usePersistentPomodoro } from "../features/today/usePersistentPomodoro";
 import { WorkspaceSetup } from "../features/workspace/WorkspaceSetup";
 import { WorkspaceDataActions } from "../features/workspace/WorkspaceDataActions";
 import { CommandPalette } from "../shared/ui/CommandPalette";
@@ -27,7 +28,6 @@ const SettingsView = lazy(() => import("../features/settings/SettingsView").then
 const FlashcardsView = lazy(() => import("../features/flashcards/FlashcardsView").then((m) => ({ default: m.FlashcardsView })));
 import { OnboardingTour } from "../shared/ui/OnboardingTour";
 import {
-  hasSeenOnboardingTour,
   initialStepIndexForView,
   markOnboardingTourSeen,
 } from "../shared/ui/onboardingSteps";
@@ -62,7 +62,7 @@ const navigation: Array<{
   { id: "plan", label: "Plano de estudo", note: "organize o que estudar", icon: IconPlan },
   { id: "progress", label: "Progresso", note: "acompanhe seus estudos", icon: IconProgress },
   { id: "materials", label: "Materiais", note: "apostilas & pdfs", icon: IconMaterials },
-  { id: "practice", label: "Questões", note: "pratique questões", badge: "Novo", icon: IconPractice },
+  { id: "practice", label: "Questões", note: "pratique questões", icon: IconPractice },
   { id: "flashcards", label: "Cartões de revisão", note: "revise o que estudou", icon: IconFlashcards },
   { id: "discursive", label: "Questões discursivas", note: "pratique respostas abertas", icon: IconWriting },
   { id: "simulations", label: "Simulados", note: "treine com uma prova", icon: IconSimulation },
@@ -70,16 +70,29 @@ const navigation: Array<{
   { id: "settings", label: "Configurações", note: "preferências locais", icon: IconSettings },
 ];
 
-const primaryNavigationIds = new Set<ViewId>(["today", "plan", "progress", "materials", "practice"]);
-const primaryNavigation = navigation.filter((item) => primaryNavigationIds.has(item.id));
-const moreNavigation = navigation.filter((item) => !primaryNavigationIds.has(item.id));
+const primaryNavigationIds = new Set<ViewId>(["today", "plan", "materials", "practice", "progress", "explore"]);
+const practiceSubViews: Array<{ id: ViewId; label: string }> = [
+  { id: "practice", label: "Questões" },
+  { id: "simulations", label: "Simulados" },
+  { id: "flashcards", label: "Cartões de revisão" },
+  { id: "discursive", label: "Discursivas" },
+];
+const practiceSubViewIds = new Set<ViewId>(practiceSubViews.map((item) => item.id));
+const primaryNavigation = [
+  navigation.find((item) => item.id === "today")!,
+  navigation.find((item) => item.id === "plan")!,
+  navigation.find((item) => item.id === "materials")!,
+  { ...navigation.find((item) => item.id === "practice")!, label: "Praticar", note: "questões, simulados, cartões e discursivas" },
+  navigation.find((item) => item.id === "progress")!,
+  navigation.find((item) => item.id === "explore")!,
+];
 
 const DEFAULT_APP_PREFERENCES: AppPreferences = {
   theme: "dark",
   reducedMotion: false,
   highContrast: false,
   timezone: "system",
-  gamificationVisible: true,
+  gamificationVisible: false,
 };
 
 export function App() {
@@ -239,19 +252,12 @@ function AppShell({
   const [refreshVersion, setRefreshVersion] = useState(0);
 
   const [isPaletteOpen, setIsPaletteOpen] = useState(false);
-  const [isTourOpen, setIsTourOpen] = useState(() => !hasSeenOnboardingTour(workspace.workspaceId, window.localStorage));
+  const [isTourOpen, setIsTourOpen] = useState(false);
   const [tourStartStep, setTourStartStep] = useState(0);
-  const [isMoreNavigationOpen, setIsMoreNavigationOpen] = useState(false);
   const [planEntryAction, setPlanEntryAction] = useState<PlanEntryAction | null>(null);
   const [openErrorNotebook, setOpenErrorNotebook] = useState(false);
   const [practiceSubjectId, setPracticeSubjectId] = useState("");
-
-  useEffect(() => {
-    if (activeView === "practice") {
-      setOpenErrorNotebook(false);
-      setPracticeSubjectId("");
-    }
-  }, [activeView]);
+  const pomodoro = usePersistentPomodoro(dailyPlan?.activeSession?.id ?? null);
 
   const openPlan = (step?: PlanEntryAction) => {
     setPlanEntryAction(step ?? null);
@@ -352,8 +358,8 @@ function AppShell({
 
   const currentSection = navigation.find((item) => item.id === activeView);
   const isSessionActive = dailyPlan?.activeSession?.status === "active";
-  const isInMoreNavigation = moreNavigation.some((item) => item.id === activeView);
-  const showMoreNavigation = isMoreNavigationOpen || isInMoreNavigation;
+  const isInPracticeHub = practiceSubViewIds.has(activeView);
+  void primaryNavigationIds;
 
   return (
     <div className="flex min-h-screen w-full min-w-0 bg-paper text-ink font-sans selection:bg-blue-600 selection:text-white">
@@ -398,7 +404,7 @@ function AppShell({
               Navegação
             </p>
             {primaryNavigation.map((item) => {
-              const isActive = activeView === item.id;
+              const isActive = item.id === "practice" ? isInPracticeHub : activeView === item.id;
               const IconComponent = item.icon;
               return (
                 <button
@@ -421,37 +427,6 @@ function AppShell({
                     />
                     <span className="whitespace-nowrap truncate">{item.label}</span>
                   </div>
-                  {item.badge && (
-                    <span className="shrink-0 rounded-full bg-orange-500/20 px-2 py-0.5 text-[10px] font-extrabold text-orange-600 dark:text-orange-400">
-                      {item.badge}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-            <button
-              type="button"
-              aria-expanded={showMoreNavigation}
-              onClick={() => setIsMoreNavigationOpen((open) => !open)}
-              className="flex items-center justify-between rounded-xl px-3 py-2 text-xs font-semibold text-muted hover:bg-paper hover:text-ink"
-            >
-              <span>Mais ferramentas</span>
-              <span aria-hidden="true">{showMoreNavigation ? "−" : "+"}</span>
-            </button>
-            {showMoreNavigation && moreNavigation.map((item) => {
-              const isActive = activeView === item.id;
-              const IconComponent = item.icon;
-              return (
-                <button
-                  key={item.id}
-                  data-tour={`nav-${item.id}`}
-                  type="button"
-                  onClick={() => onNavigate(item.id)}
-                  aria-current={isActive ? "page" : undefined}
-                  className={`group flex items-center gap-2.5 rounded-xl px-3 py-2 pl-5 text-xs font-semibold whitespace-nowrap transition-colors ${isActive ? "bg-blue-600 text-white" : "text-muted hover:bg-paper hover:text-ink"}`}
-                >
-                  <IconComponent className={`size-4.5 shrink-0 ${isActive ? "text-white" : "text-slate-400"}`} />
-                  <span className="truncate">{item.label}</span>
                 </button>
               );
             })}
@@ -470,6 +445,21 @@ function AppShell({
               <span>⚡ Estudar Agora</span>
             </button>
           )}
+
+          <button
+            data-tour="nav-settings"
+            type="button"
+            onClick={() => onNavigate("settings")}
+            aria-current={activeView === "settings" ? "page" : undefined}
+            className={`flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+              activeView === "settings"
+                ? "bg-blue-600 text-white font-bold"
+                : "text-muted hover:bg-paper hover:text-ink"
+            }`}
+          >
+            <IconSettings className={`size-4 shrink-0 ${activeView === "settings" ? "text-white" : "text-muted"}`} />
+            <span>Configurações</span>
+          </button>
 
           <div className="flex items-center justify-between px-1 text-xs text-muted">
             <span className="font-mono text-[11px]">Dados locais</span>
@@ -542,9 +532,9 @@ function AppShell({
 
         {/* Mobile Navigation Bar */}
         <nav className="grid gap-1 border-b border-line bg-card p-2 lg:hidden" aria-label="Navegação móvel">
-          <div className="flex items-center justify-around">
+          <div className="flex items-center justify-around gap-1 overflow-x-auto">
           {primaryNavigation.map((item) => {
-            const isActive = activeView === item.id;
+            const isActive = item.id === "practice" ? isInPracticeHub : activeView === item.id;
             const IconComponent = item.icon;
             return (
               <button
@@ -561,29 +551,43 @@ function AppShell({
               </button>
             );
           })}
-            <button type="button" aria-expanded={showMoreNavigation} onClick={() => setIsMoreNavigationOpen((open) => !open)} className="flex min-w-14 flex-col items-center gap-1 p-2 text-[11px] font-semibold text-muted">
-              <span className="text-lg leading-5" aria-hidden="true">{showMoreNavigation ? "−" : "···"}</span>
-              <span>Mais</span>
+            <button
+              type="button"
+              onClick={() => onNavigate("settings")}
+              className={`flex flex-col items-center gap-1 p-2 text-[11px] font-semibold transition-all ${
+                activeView === "settings" ? "text-blue-600 font-bold" : "text-muted"
+              }`}
+            >
+              <IconSettings className="size-5" />
+              <span>Config</span>
             </button>
           </div>
-          {showMoreNavigation && (
-            <div className="grid grid-cols-3 gap-1 border-t border-line pt-2">
-              {moreNavigation.map((item) => {
-                const isActive = activeView === item.id;
-                const IconComponent = item.icon;
-                return (
-                  <button key={item.id} type="button" onClick={() => onNavigate(item.id)} aria-current={isActive ? "page" : undefined} className={`flex items-center gap-2 rounded-lg px-2 py-2 text-left text-xs font-semibold ${isActive ? "bg-blue-600 text-white" : "text-muted hover:bg-paper hover:text-ink"}`}>
-                    <IconComponent className={`size-4 shrink-0 ${isActive ? "text-white" : "text-slate-400"}`} />
-                    <span className="truncate">{item.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
         </nav>
 
         {/* Main View Content Container */}
         <main className="mx-auto w-full max-w-7xl min-w-0 flex-1 px-4 py-6 sm:px-6 lg:px-8">
+          {isInPracticeHub && (
+            <nav className="mb-5 flex flex-wrap items-center gap-2 rounded-2xl border border-line bg-card p-2 shadow-xs" aria-label="Modos de prática">
+              {practiceSubViews.map((sub) => {
+                const isSelected = activeView === sub.id;
+                return (
+                  <button
+                    key={sub.id}
+                    type="button"
+                    onClick={() => onNavigate(sub.id)}
+                    aria-current={isSelected ? "page" : undefined}
+                    className={`rounded-xl px-4 py-2 text-xs font-bold transition-colors cursor-pointer ${
+                      isSelected
+                        ? "bg-blue-600 text-white shadow-xs"
+                        : "text-muted hover:bg-paper hover:text-ink"
+                    }`}
+                  >
+                    {sub.label}
+                  </button>
+                );
+              })}
+            </nav>
+          )}
           {preferencesError && (
             <p className="mb-4 rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-600" role="alert">
               Não foi possível carregar ou salvar as preferências: {preferencesError}
@@ -608,6 +612,7 @@ function AppShell({
               onOpenQuestions={() => { setOpenErrorNotebook(true); onNavigate("practice"); }}
               onOpenSubjectQuestions={(subjectId) => { setPracticeSubjectId(subjectId); onNavigate("practice"); }}
               timezone={appPreferences.timezone}
+              pomodoro={pomodoro}
             />
           ) : activeView === "plan" ? (
             <PlanView
@@ -625,7 +630,17 @@ function AppShell({
           ) : activeView === "materials" ? (
             <MaterialsView plan={studyPlan} refreshKey={refreshVersion} />
           ) : activeView === "practice" ? (
-            <PracticeView plan={studyPlan} refreshKey={refreshVersion} timezone={appPreferences.timezone} openErrorNotebook={openErrorNotebook} initialSubjectId={practiceSubjectId} />
+            <PracticeView
+              plan={studyPlan}
+              refreshKey={refreshVersion}
+              timezone={appPreferences.timezone}
+              openErrorNotebook={openErrorNotebook}
+              initialSubjectId={practiceSubjectId}
+              onInitialIntentConsumed={() => {
+                setOpenErrorNotebook(false);
+                setPracticeSubjectId("");
+              }}
+            />
           ) : activeView === "flashcards" ? (
             <FlashcardsView key={workspace.workspaceId} plan={studyPlan} timezone={appPreferences.timezone} />
           ) : activeView === "discursive" ? (
@@ -641,7 +656,12 @@ function AppShell({
               onDataChanged={refreshStudyData}
             />
           ) : activeView === "explore" ? (
-            <ExploreView refreshKey={refreshVersion} timezone={appPreferences.timezone} />
+            <ExploreView
+              refreshKey={refreshVersion}
+              timezone={appPreferences.timezone}
+              onDataChanged={refreshStudyData}
+              onOpenPlan={() => onNavigate("plan")}
+            />
           ) : activeView === "settings" ? (
             <SettingsView preferences={appPreferences} onSaved={onPreferencesSaved} />
           ) : (
@@ -656,6 +676,7 @@ function AppShell({
               onOpenQuestions={() => { setOpenErrorNotebook(true); onNavigate("practice"); }}
               onOpenSubjectQuestions={(subjectId) => { setPracticeSubjectId(subjectId); onNavigate("practice"); }}
               timezone={appPreferences.timezone}
+              pomodoro={pomodoro}
             />
           )}
           </Suspense>

@@ -372,16 +372,28 @@ export function MaterialsView({ plan, refreshKey }: MaterialsViewProps) {
         </div>
       )}
 
-      {/* PDF reader overlay when a supported material is active */}
+      {/* PDF reader + contextual Notes split-view when a supported material is active */}
       {readerMaterial && (
-        <Suspense fallback={<p className="rounded-2xl border border-line bg-card p-6 text-sm text-muted">Carregando leitor de PDF...</p>}>
-          <PdfReader
-            key={readerMaterial.id}
-            material={readerMaterial}
-            onClose={() => setReaderMaterial(null)}
-            onMaterialUpdated={handleMaterialUpdated}
+        <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.25fr)_minmax(360px,0.75fr)]">
+          <Suspense fallback={<p className="rounded-2xl border border-line bg-card p-6 text-sm text-muted">Carregando leitor de PDF...</p>}>
+            <PdfReader
+              key={readerMaterial.id}
+              material={readerMaterial}
+              onClose={() => setReaderMaterial(null)}
+              onMaterialUpdated={handleMaterialUpdated}
+            />
+          </Suspense>
+          <NotesPanel
+            key={`reader-notes-${readerMaterial.id}`}
+            plan={plan}
+            materials={materials}
+            refreshKey={refreshKey + notesRefreshVersion}
+            contextMaterialId={readerMaterial.id}
+            contextSubjectId={readerMaterial.subjects[0]?.id ?? null}
+            onNotesChanged={setNotes}
+            compact
           />
-        </Suspense>
+        </div>
       )}
 
       {/* Import Modal */}
@@ -717,10 +729,11 @@ export function MaterialsView({ plan, refreshKey }: MaterialsViewProps) {
           )}
         </section>
 
-        {/* Notes & Summaries Panel */}
+        {/* Notes & Summaries Panel (hidden while split-view reader is open to avoid duplicate instances) */}
+        {!readerMaterial && (
         <details className="rounded-2xl border border-line bg-card p-5 shadow-xs">
           <summary className="cursor-pointer list-none text-sm font-semibold text-ink">
-            Anotações e resumos <span className="ml-1 text-xs font-normal text-muted">(opcional, ligados a um material ou disciplina)</span>
+            Anotações e resumos <span className="ml-1 text-xs font-normal text-muted">(ligados a um material ou disciplina)</span>
           </summary>
           <div className="mt-4">
           <NotesPanel
@@ -731,6 +744,7 @@ export function MaterialsView({ plan, refreshKey }: MaterialsViewProps) {
           />
           </div>
         </details>
+        )}
       </div>
     </div>
   );

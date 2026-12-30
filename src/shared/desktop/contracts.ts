@@ -1048,6 +1048,10 @@ export type CreateDiscursiveQuestionRequest = {
   subjectId: string | null;
 };
 
+export type UpdateDiscursiveQuestionRequest = CreateDiscursiveQuestionRequest & {
+  id: string;
+};
+
 export type AnswerDiscursiveQuestionRequest = {
   questionId: string;
   responseMarkdown: string;

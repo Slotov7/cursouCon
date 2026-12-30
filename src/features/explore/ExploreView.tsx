@@ -29,7 +29,6 @@ import type {
 } from "../../shared/desktop/contracts";
 import { InterestProfilePanel } from "./InterestProfilePanel";
 import { hasConfiguredInterestProfile, matchesInterestProfile } from "./interestProfile";
-import { OpportunityComparisonPanel } from "./OpportunityComparisonPanel";
 import { dateKeyForTimezone } from "../../shared/date";
 import {
   buttonPrimaryClass,
@@ -45,6 +44,8 @@ import {
 type ExploreViewProps = {
   refreshKey: number;
   timezone: string;
+  onDataChanged?: () => void;
+  onOpenPlan?: () => void;
 };
 
 type ContestFormState = Omit<SaveManualContestRequest, "id">;
@@ -104,7 +105,7 @@ const EMPTY_ONLINE_FILTERS: OnlineContestFilters = {
   registrationEndsBy: "",
 };
 
-export function ExploreView({ refreshKey, timezone }: ExploreViewProps) {
+export function ExploreView({ refreshKey, timezone, onDataChanged, onOpenPlan }: ExploreViewProps) {
   const [contests, setContests] = useState<ManualContestSummary[]>([]);
   const [onlineSnapshot, setOnlineSnapshot] = useState<OnlineContestSnapshot | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -137,7 +138,7 @@ export function ExploreView({ refreshKey, timezone }: ExploreViewProps) {
   const [isInterestSaving, setIsInterestSaving] = useState(false);
   const [interestError, setInterestError] = useState<string | null>(null);
   const [filterByProfile, setFilterByProfile] = useState(false);
-  const [studiedSubjectNames, setStudiedSubjectNames] = useState<string[]>([]);
+  const [createdPreparationName, setCreatedPreparationName] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -198,14 +199,6 @@ export function ExploreView({ refreshKey, timezone }: ExploreViewProps) {
       .finally(() => {
         if (!cancelled) setIsInterestLoading(false);
       });
-
-    getStudyPlan()
-      .then((studyPlan) => {
-        if (!cancelled) {
-          setStudiedSubjectNames(studyPlan.subjects.map((subject) => subject.name));
-        }
-      })
-      .catch(() => {});
 
     return () => {
       cancelled = true;
@@ -507,6 +500,8 @@ export function ExploreView({ refreshKey, timezone }: ExploreViewProps) {
       setConversion(null);
       setDuplicatePreparation(null);
       setDuplicateAcknowledged(false);
+      setCreatedPreparationName(created.name);
+      onDataChanged?.();
       setMessage(conversion.noticeMaterialId
         ? `Preparação ${created.name} criada. O PDF salvo em Materiais foi associado como referência.`
         : `Preparação ${created.name} criada. Revise o edital antes de marcá-lo como vigente.`);
@@ -630,18 +625,27 @@ export function ExploreView({ refreshKey, timezone }: ExploreViewProps) {
         error={interestError}
         onSave={handleSaveInterestProfile}
       />
-      <OpportunityComparisonPanel
-        opportunities={onlineSnapshot?.opportunities ?? []}
-        profile={interestProfile}
-        studiedSubjectNames={studiedSubjectNames}
-      />
       {noticeError && <p className="rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-xs text-red-600" role="alert">{noticeError}</p>}
       {message && (
-        <div className="flex items-center justify-between gap-4 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-4 text-xs font-medium text-emerald-700 dark:text-emerald-300" role="status">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-4 text-xs font-medium text-emerald-700 dark:text-emerald-300" role="status">
           <span>{message}</span>
-          <button type="button" className="font-bold" onClick={() => setMessage(null)} aria-label="Fechar mensagem">
-            ×
-          </button>
+          <div className="flex items-center gap-2">
+            {createdPreparationName && onOpenPlan && (
+              <button
+                type="button"
+                className={`${buttonPrimaryClass} min-h-8 px-3 py-1 text-xs`}
+                onClick={() => {
+                  setCreatedPreparationName(null);
+                  onOpenPlan();
+                }}
+              >
+                Ir para o Plano →
+              </button>
+            )}
+            <button type="button" className="font-bold" onClick={() => { setMessage(null); setCreatedPreparationName(null); }} aria-label="Fechar mensagem">
+              ×
+            </button>
+          </div>
         </div>
       )}
 

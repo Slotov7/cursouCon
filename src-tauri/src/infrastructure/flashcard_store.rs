@@ -176,6 +176,73 @@ impl LocalWorkspaceStore {
             .map_err(|error| map_database_error("confirmar avaliação", error))?;
         Ok(updated)
     }
+
+    pub(crate) fn update_flashcard(
+        &self,
+        id: &str,
+        front: &str,
+        back: &str,
+        subject_id: Option<&str>,
+    ) -> Result<Flashcard, WorkspaceError> {
+        let parsed_id = Uuid::parse_str(id.trim())
+            .map_err(|_| WorkspaceError::InvalidInput("Flashcard inválido.".into()))?
+            .to_string();
+        if front.trim().is_empty()
+            || front.chars().count() > 5000
+            || back.trim().is_empty()
+            || back.chars().count() > 10000
+        {
+            return Err(WorkspaceError::InvalidInput(
+                "Informe frente e verso dentro dos limites permitidos.".into(),
+            ));
+        }
+        let connection = self.active_database()?;
+        if let Some(subject_id) = subject_id {
+            let exists: i64 = connection
+                .query_row(
+                    "SELECT COUNT(*) FROM subjects WHERE id = ?1 AND archived_at IS NULL",
+                    params![subject_id],
+                    |row| row.get(0),
+                )
+                .map_err(|error| map_database_error("verificar assunto", error))?;
+            if exists != 1 {
+                return Err(WorkspaceError::InvalidInput("Assunto inválido.".into()));
+            }
+        }
+        let changed = connection
+            .execute(
+                "UPDATE flashcards SET front = ?1, back = ?2, subject_id = ?3
+                 WHERE id = ?4 AND archived_at IS NULL",
+                params![front.trim(), back.trim(), subject_id, parsed_id],
+            )
+            .map_err(|error| map_database_error("atualizar flashcard", error))?;
+        if changed == 0 {
+            return Err(WorkspaceError::InvalidInput(
+                "Flashcard não encontrado.".into(),
+            ));
+        }
+        load_card(&connection, &parsed_id)
+    }
+
+    pub(crate) fn delete_flashcard(&self, id: &str) -> Result<(), WorkspaceError> {
+        let parsed_id = Uuid::parse_str(id.trim())
+            .map_err(|_| WorkspaceError::InvalidInput("Flashcard inválido.".into()))?
+            .to_string();
+        let connection = self.active_database()?;
+        let changed = connection
+            .execute(
+                "UPDATE flashcards SET archived_at = CURRENT_TIMESTAMP
+                 WHERE id = ?1 AND archived_at IS NULL",
+                params![parsed_id],
+            )
+            .map_err(|error| map_database_error("excluir flashcard", error))?;
+        if changed == 0 {
+            return Err(WorkspaceError::InvalidInput(
+                "Flashcard não encontrado.".into(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -242,6 +309,23 @@ mod tests {
             store.list_flashcards("2032-01-01", 0).expect("lista")[0].due_date,
             "2032-01-02"
         );
+
+        let edited = store
+            .update_flashcard(&card.id, "Frente editada", "Verso editado", None)
+            .expect("editar flashcard");
+        assert_eq!(edited.front, "Frente editada");
+        assert_eq!(edited.back, "Verso editado");
+
+        store
+            .delete_flashcard(&card.id)
+            .expect("excluir flashcard");
+        assert!(store
+            .list_flashcards("2032-01-01", 0)
+            .expect("lista após exclusão")
+            .iter()
+            .all(|item| item.id != card.id));
+        assert!(store.delete_flashcard(&card.id).is_err());
+
         drop(connection);
         let _ = fs::remove_dir_all(portable);
         let _ = fs::remove_dir_all(app_data);

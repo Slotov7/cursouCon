@@ -141,13 +141,20 @@ export function SettingsView({ preferences, onSaved }: SettingsViewProps) {
             >
               <option value="system">Usar fuso do sistema</option>
               {draft.timezone !== "system" &&
-                !["America/Sao_Paulo", "UTC", "America/New_York", "Europe/Lisbon"].includes(draft.timezone) && (
+                ![
+                  "America/Sao_Paulo",
+                  "America/Manaus",
+                  "America/Rio_Branco",
+                  "America/Noronha",
+                  "UTC",
+                ].includes(draft.timezone) && (
                   <option value={draft.timezone}>{draft.timezone}</option>
                 )}
-              <option value="America/Sao_Paulo">America/Sao_Paulo</option>
+              <option value="America/Sao_Paulo">Brasília / São Paulo (America/Sao_Paulo)</option>
+              <option value="America/Manaus">Amazonas / Cuiabá (America/Manaus)</option>
+              <option value="America/Rio_Branco">Acre (America/Rio_Branco)</option>
+              <option value="America/Noronha">Fernando de Noronha (America/Noronha)</option>
               <option value="UTC">UTC</option>
-              <option value="America/New_York">America/New_York</option>
-              <option value="Europe/Lisbon">Europe/Lisbon</option>
             </select>
             <span className="text-[11px] font-normal text-muted">Define o dia do plano, prazos de revisão e datas padrão; a duração usa tempo decorrido.</span>
           </label>

@@ -15,6 +15,12 @@ pub struct SaveNoteRequest {
     pub subject_id: Option<String>,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeleteNoteRequest {
+    pub id: String,
+}
+
 #[tauri::command]
 pub fn get_notes(app: AppHandle) -> Result<Vec<NoteSummary>, CommandError> {
     let store = local_workspace_store(&app)?;
@@ -32,5 +38,13 @@ pub fn save_note(app: AppHandle, request: SaveNoteRequest) -> Result<NoteSummary
             material_id: request.material_id,
             subject_id: request.subject_id,
         })
+        .map_err(CommandError::from)
+}
+
+#[tauri::command]
+pub fn delete_note(app: AppHandle, request: DeleteNoteRequest) -> Result<(), CommandError> {
+    let store = local_workspace_store(&app)?;
+    NoteService::new(store)
+        .delete(&request.id)
         .map_err(CommandError::from)
 }

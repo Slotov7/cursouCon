@@ -53,7 +53,6 @@ export function CommandPalette({
       id: "nav-today",
       label: "Ir para 'Hoje' (Painel do Dia)",
       category: "Navegação",
-      shortcut: "G H",
       icon: IconToday,
       perform: () => {
         onNavigate("today");
@@ -64,7 +63,6 @@ export function CommandPalette({
       id: "nav-plan",
       label: "Ir para 'Plano & Edital' (Disciplinas)",
       category: "Navegação",
-      shortcut: "G P",
       icon: IconPlan,
       perform: () => {
         onNavigate("plan");
@@ -75,7 +73,6 @@ export function CommandPalette({
       id: "nav-materials",
       label: "Ir para 'Materiais' (Biblioteca de PDFs)",
       category: "Navegação",
-      shortcut: "G M",
       icon: IconMaterials,
       perform: () => {
         onNavigate("materials");
@@ -86,7 +83,6 @@ export function CommandPalette({
       id: "nav-practice",
       label: "Ir para 'Praticar Questões'",
       category: "Navegação",
-      shortcut: "G Q",
       icon: IconPractice,
       perform: () => {
         onNavigate("practice");
@@ -97,7 +93,6 @@ export function CommandPalette({
       id: "nav-progress",
       label: "Ir para 'Evolução & Desempenho'",
       category: "Navegação",
-      shortcut: "G E",
       icon: IconProgress,
       perform: () => {
         onNavigate("progress");
@@ -108,7 +103,6 @@ export function CommandPalette({
       id: "nav-flashcards",
       label: "Ir para 'Cartões de revisão'",
       category: "Navegação",
-      shortcut: "G R",
       icon: IconFlashcards,
       perform: () => {
         onNavigate("flashcards");
@@ -119,7 +113,6 @@ export function CommandPalette({
       id: "nav-discursive",
       label: "Ir para 'Discursivas'",
       category: "Navegação",
-      shortcut: "G D",
       icon: IconWriting,
       perform: () => {
         onNavigate("discursive");
@@ -130,7 +123,6 @@ export function CommandPalette({
       id: "nav-simulations",
       label: "Ir para 'Simulados'",
       category: "Navegação",
-      shortcut: "G S",
       icon: IconSimulation,
       perform: () => {
         onNavigate("simulations");
@@ -141,7 +133,6 @@ export function CommandPalette({
       id: "nav-explore",
       label: "Ir para 'Explorar Concursos'",
       category: "Navegação",
-      shortcut: "G X",
       icon: IconExplore,
       perform: () => {
         onNavigate("explore");
@@ -152,7 +143,6 @@ export function CommandPalette({
       id: "nav-settings",
       label: "Ir para Configurações e diagnóstico",
       category: "Navegação",
-      shortcut: "G C",
       icon: IconSettings,
       perform: () => {
         onNavigate("settings");
@@ -219,7 +209,6 @@ export function CommandPalette({
       id: "action-theme",
       label: "Alternar Tema Claro / Escuro",
       category: "Preferências",
-      shortcut: "Alt + T",
       icon: IconExplore,
       perform: () => {
         onToggleTheme();
@@ -251,7 +240,8 @@ export function CommandPalette({
         setSelectedIndex((prev) => (prev + 1) % Math.max(1, filteredCommands.length));
       } else if (e.key === "ArrowUp") {
         e.preventDefault();
-        setSelectedIndex((prev) => (prev - 1 + filteredCommands.length) % Math.max(1, filteredCommands.length));
+        const total = Math.max(1, filteredCommands.length);
+        setSelectedIndex((prev) => (prev - 1 + total) % total);
       } else if (e.key === "Enter") {
         e.preventDefault();
         if (filteredCommands[selectedIndex]) {

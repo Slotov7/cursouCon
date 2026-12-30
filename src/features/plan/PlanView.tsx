@@ -115,6 +115,7 @@ export function PlanView({
   const [taskMaterialId, setTaskMaterialId] = useState("");
 
   const [formError, setFormError] = useState<string | null>(null);
+  const [planTab, setPlanTab] = useState<"subjects" | "cycle" | "rules">("subjects");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [subjectStatusError, setSubjectStatusError] = useState<string | null>(null);
   const [updatingSubjectId, setUpdatingSubjectId] = useState<string | null>(null);
@@ -725,206 +726,36 @@ export function PlanView({
       </details>
 
       {selectedPreparation && (
-        <details className="rounded-2xl border border-line bg-card shadow-xs">
-          <summary className="cursor-pointer list-none p-5 font-semibold text-ink marker:hidden">
-            <span className="block text-sm">Configurações avançadas do plano</span>
-            <span className="mt-1 block text-xs font-normal text-muted">Ciclo, edital, dias disponíveis e pesos. Você pode estudar sem preencher isso agora.</span>
-          </summary>
-          <div className="grid gap-4 border-t border-line p-4 lg:p-5">
-            <StudyCyclePanel
-              preparationId={selectedPreparation.id}
-              timezone={timezone}
-              subjects={subjects}
-              planning={studyPlanning}
-              isLoading={isLoading}
-              error={studyPlanningError}
-              onChanged={(nextPlanning) => {
-                setStudyPlanning(nextPlanning);
-                onPlanChanged();
-              }}
-            />
-            <NoticeStructureExtractor
-              key={`extract-${selectedPreparation.id}`}
-              preparationId={selectedPreparation.id}
-              referenceMaterialId={selectedPreparation.referenceMaterialId}
-              pdfMaterials={materials.filter((item) => item.mimeType === "application/pdf" && !item.sourceUrl)}
-              existingSubjects={subjects}
-              onApplied={(appliedMessage) => {
-                setSubjectActionMessage(appliedMessage);
-                onPlanChanged();
-              }}
-            />
-            <SubjectReusePanel
-              key={`reuse-${selectedPreparation.id}`}
-              targetPreparationId={selectedPreparation.id}
-              preparations={plan?.preparations ?? []}
-              allSubjects={plan?.subjects ?? []}
-              targetSubjects={subjects}
-              onReused={(reusedMessage) => {
-                setSubjectActionMessage(reusedMessage);
-                onPlanChanged();
-              }}
-            />
-            <NoticeComparisonPanel
-              currentPreparation={selectedPreparation}
-              preparations={plan?.preparations ?? []}
-              allSubjects={plan?.subjects ?? []}
-            />
-        <section className="glass-card rounded-2xl p-5 shadow-xs" aria-labelledby="exam-config-title">
-          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line pb-4">
-            <div>
-              <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-blue-600">Referência da prova</p>
-              <h3 id="exam-config-title" className="mt-1 font-heading text-xl font-bold text-ink">
-                Edital, regras e pesos
-              </h3>
-              <p className="mt-1 text-xs font-semibold text-blue-700 dark:text-blue-300">
-                {selectedPreparation.referenceMaterialId
-                  ? selectedPreparation.referenceDocumentStatus === "current"
-                    ? "Edital vigente confirmado por você"
-                    : "Pré-edital · documento anterior usado como referência"
-                  : "Nenhum edital associado"}
-              </p>
-              <p className="mt-1 max-w-2xl text-xs leading-relaxed text-muted">
-                O peso oficial é separado da prioridade de estudo usada no ciclo. As alterações ficam no espaço local desta preparação.
-              </p>
-            </div>
-            <span className="rounded-full border border-line bg-paper px-3 py-1 text-[11px] font-semibold text-muted">
-              {subjects.filter((subject) => subject.examWeight !== null).length} peso(s) informado(s)
-            </span>
-          </div>
-
-          <form className="mt-4 grid gap-4" onSubmit={handleExamConfigSubmit}>
-            {materialsError && (
-              <p className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-600" role="alert">
-                Não foi possível carregar os materiais: {materialsError}
-              </p>
-            )}
-            {examConfigError && (
-              <p className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-600" role="alert">
-                {examConfigError}
-              </p>
-            )}
-            {examConfigMessage && (
-              <p className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-700 dark:text-emerald-300" role="status">
-                {examConfigMessage}
-              </p>
-            )}
-
-            <div className="grid gap-4 lg:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)]">
-              <label className={fieldClass}>
-                Documento de referência
-                <select
-                  className={selectClass}
-                  value={referenceMaterialId}
-                  onChange={(event) => {
-                    setReferenceMaterialId(event.target.value);
-                    setReferenceDocumentStatus("reference");
-                  }}
-                  disabled={isSavingExamConfig}
-                >
-                  <option value="">Nenhum edital selecionado</option>
-                  {selectedPreparation.referenceMaterialId &&
-                    !materials.some((material) => material.id === selectedPreparation.referenceMaterialId) && (
-                      <option value={selectedPreparation.referenceMaterialId}>
-                        Documento salvo (não carregado)
-                      </option>
-                    )}
-                  {materials.map((material) => (
-                    <option key={material.id} value={material.id}>
-                      {material.originalName}{material.sourceUrl ? " · link externo" : ""}
-                    </option>
-                  ))}
-                </select>
-                <span className="text-[11px] font-normal text-muted">
-                  O documento escolhido aparecerá também em Materiais. A vigência é confirmada por você.
-                </span>
-              </label>
+        <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-line bg-card p-2 shadow-xs" role="tablist" aria-label="Seções do plano">
+          {(
+            [
+              { id: "subjects", label: `Edital & Assuntos (${subjects.length})` },
+              { id: "cycle", label: "Ciclo & Agenda" },
+              { id: "rules", label: "Regras, Pesos & Editais" },
+            ] as const
+          ).map((tab) => {
+            const isSelected = planTab === tab.id;
+            return (
               <button
+                key={tab.id}
                 type="button"
-                className={`${buttonSecondaryClass} justify-self-start`}
-                onClick={() => void importMaterialHere("reference")}
-                disabled={Boolean(importingMaterialFor) || isSavingExamConfig}
+                role="tab"
+                aria-selected={isSelected}
+                onClick={() => setPlanTab(tab.id)}
+                className={`rounded-xl px-4 py-2 text-xs font-bold transition-colors cursor-pointer ${
+                  isSelected
+                    ? "bg-blue-600 text-white shadow-xs"
+                    : "text-muted hover:bg-paper hover:text-ink"
+                }`}
               >
-                {importingMaterialFor === "reference" ? "Importando PDF..." : "Escolher edital em PDF do computador"}
+                {tab.label}
               </button>
-
-              <label className={fieldClass}>
-                Situação do documento
-                <select
-                  className={selectClass}
-                  value={referenceDocumentStatus}
-                  onChange={(event) => setReferenceDocumentStatus(event.target.value as PreparationSummary["referenceDocumentStatus"])}
-                  disabled={isSavingExamConfig || !referenceMaterialId}
-                >
-                  <option value="reference">Documento anterior · referência pré-edital</option>
-                  <option value="current">Edital vigente · confirmado por mim</option>
-                </select>
-                <span className="text-[11px] font-normal text-muted">
-                  Escolher um arquivo não confirma sua vigência. Classifique-o após conferir a publicação.
-                </span>
-              </label>
-
-              <label className={fieldClass}>
-                Regras da prova
-                <textarea
-                  className={`${textareaClass} min-h-28`}
-                  value={examRulesMarkdown}
-                  onChange={(event) => setExamRulesMarkdown(event.target.value)}
-                  maxLength={20_000}
-                  disabled={isSavingExamConfig}
-                  placeholder="Ex.: cada questão vale 1 ponto; penalidade por erro; critérios de desempate..."
-                />
-                <span className="text-[11px] font-normal text-muted">Markdown opcional para preservar as observações da banca.</span>
-              </label>
-            </div>
-
-            <div className="grid gap-3">
-              <div>
-                <h4 className="text-sm font-bold text-ink">Peso oficial por disciplina</h4>
-                <p className="mt-1 text-[11px] text-muted">Deixe em branco quando o edital não informar peso para a disciplina.</p>
-              </div>
-              {subjects.length === 0 ? (
-                <p className="rounded-xl border border-dashed border-line p-3 text-xs text-muted">
-                  Cadastre disciplinas para informar os pesos da prova.
-                </p>
-              ) : (
-                <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                  {subjects.map((subject) => (
-                    <label key={subject.id} className={`${fieldClass} rounded-xl border border-line bg-paper/50 p-3`}>
-                      <span className="truncate" title={subject.name}>{subject.name}</span>
-                      <input
-                        className={inputClass}
-                        type="number"
-                        min="0.01"
-                        step="0.01"
-                        value={examWeights[subject.id] ?? ""}
-                        onChange={(event) =>
-                          setExamWeights((currentWeights) => ({
-                            ...currentWeights,
-                            [subject.id]: event.target.value,
-                          }))
-                        }
-                        disabled={isSavingExamConfig}
-                        placeholder="Sem peso"
-                      />
-                    </label>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <div className="flex justify-end border-t border-line pt-3">
-              <button type="submit" className={buttonPrimaryClass} disabled={isSavingExamConfig}>
-                {isSavingExamConfig ? "Salvando..." : "Salvar regras e pesos"}
-              </button>
-            </div>
-          </form>
-        </section>
-          </div>
-        </details>
+            );
+          })}
+        </div>
       )}
 
-      {/* 3. Modal / Drawer Forms for adding content */}
+      {/* 3. Modal / Drawer Forms for adding content — always rendered above tab panels */}
       {activeModal !== "none" && (
         <div id="plan-action-form" tabIndex={-1} className="glass-card rounded-2xl p-6 shadow-xl ring-1 ring-black/5 dark:ring-white/10 animate-fade-in">
           <div className="flex items-center justify-between border-b border-line pb-3 mb-4">
@@ -1203,8 +1034,208 @@ export function PlanView({
         </div>
       )}
 
-      {/* 4. Edital Verticalizado - Subject Topic Cards Grid */}
+      {/* 4. Tab panels: Ciclo & Agenda, Regras & Pesos, Edital & Assuntos */}
+      {selectedPreparation && planTab === "cycle" && (
+        <StudyCyclePanel
+          preparationId={selectedPreparation.id}
+          timezone={timezone}
+          subjects={subjects}
+          planning={studyPlanning}
+          isLoading={isLoading}
+          error={studyPlanningError}
+          onChanged={(nextPlanning) => {
+            setStudyPlanning(nextPlanning);
+            onPlanChanged();
+          }}
+        />
+      )}
+
+      {selectedPreparation && planTab === "rules" && (
+        <div className="grid gap-4">
+            <SubjectReusePanel
+              key={`reuse-${selectedPreparation.id}`}
+              targetPreparationId={selectedPreparation.id}
+              preparations={plan?.preparations ?? []}
+              allSubjects={plan?.subjects ?? []}
+              targetSubjects={subjects}
+              onReused={(reusedMessage) => {
+                setSubjectActionMessage(reusedMessage);
+                onPlanChanged();
+              }}
+            />
+            <NoticeComparisonPanel
+              currentPreparation={selectedPreparation}
+              preparations={plan?.preparations ?? []}
+              allSubjects={plan?.subjects ?? []}
+            />
+        <section className="glass-card rounded-2xl p-5 shadow-xs" aria-labelledby="exam-config-title">
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line pb-4">
+            <div>
+              <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-blue-600">Referência da prova</p>
+              <h3 id="exam-config-title" className="mt-1 font-heading text-xl font-bold text-ink">
+                Edital, regras e pesos
+              </h3>
+              <p className="mt-1 text-xs font-semibold text-blue-700 dark:text-blue-300">
+                {selectedPreparation.referenceMaterialId
+                  ? selectedPreparation.referenceDocumentStatus === "current"
+                    ? "Edital vigente confirmado por você"
+                    : "Pré-edital · documento anterior usado como referência"
+                  : "Nenhum edital associado"}
+              </p>
+              <p className="mt-1 max-w-2xl text-xs leading-relaxed text-muted">
+                O peso oficial é separado da prioridade de estudo usada no ciclo. As alterações ficam no espaço local desta preparação.
+              </p>
+            </div>
+            <span className="rounded-full border border-line bg-paper px-3 py-1 text-[11px] font-semibold text-muted">
+              {subjects.filter((subject) => subject.examWeight !== null).length} peso(s) informado(s)
+            </span>
+          </div>
+
+          <form className="mt-4 grid gap-4" onSubmit={handleExamConfigSubmit}>
+            {materialsError && (
+              <p className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-600" role="alert">
+                Não foi possível carregar os materiais: {materialsError}
+              </p>
+            )}
+            {examConfigError && (
+              <p className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-600" role="alert">
+                {examConfigError}
+              </p>
+            )}
+            {examConfigMessage && (
+              <p className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-700 dark:text-emerald-300" role="status">
+                {examConfigMessage}
+              </p>
+            )}
+
+            <div className="grid gap-4 lg:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)]">
+              <label className={fieldClass}>
+                Documento de referência
+                <select
+                  className={selectClass}
+                  value={referenceMaterialId}
+                  onChange={(event) => {
+                    setReferenceMaterialId(event.target.value);
+                    setReferenceDocumentStatus("reference");
+                  }}
+                  disabled={isSavingExamConfig}
+                >
+                  <option value="">Nenhum edital selecionado</option>
+                  {selectedPreparation.referenceMaterialId &&
+                    !materials.some((material) => material.id === selectedPreparation.referenceMaterialId) && (
+                      <option value={selectedPreparation.referenceMaterialId}>
+                        Documento salvo (não carregado)
+                      </option>
+                    )}
+                  {materials.map((material) => (
+                    <option key={material.id} value={material.id}>
+                      {material.originalName}{material.sourceUrl ? " · link externo" : ""}
+                    </option>
+                  ))}
+                </select>
+                <span className="text-[11px] font-normal text-muted">
+                  O documento escolhido aparecerá também em Materiais. A vigência é confirmada por você.
+                </span>
+              </label>
+              <button
+                type="button"
+                className={`${buttonSecondaryClass} justify-self-start`}
+                onClick={() => void importMaterialHere("reference")}
+                disabled={Boolean(importingMaterialFor) || isSavingExamConfig}
+              >
+                {importingMaterialFor === "reference" ? "Importando PDF..." : "Escolher edital em PDF do computador"}
+              </button>
+
+              <label className={fieldClass}>
+                Situação do documento
+                <select
+                  className={selectClass}
+                  value={referenceDocumentStatus}
+                  onChange={(event) => setReferenceDocumentStatus(event.target.value as PreparationSummary["referenceDocumentStatus"])}
+                  disabled={isSavingExamConfig || !referenceMaterialId}
+                >
+                  <option value="reference">Documento anterior · referência pré-edital</option>
+                  <option value="current">Edital vigente · confirmado por mim</option>
+                </select>
+                <span className="text-[11px] font-normal text-muted">
+                  Escolher um arquivo não confirma sua vigência. Classifique-o após conferir a publicação.
+                </span>
+              </label>
+
+              <label className={fieldClass}>
+                Regras da prova
+                <textarea
+                  className={`${textareaClass} min-h-28`}
+                  value={examRulesMarkdown}
+                  onChange={(event) => setExamRulesMarkdown(event.target.value)}
+                  maxLength={20_000}
+                  disabled={isSavingExamConfig}
+                  placeholder="Ex.: cada questão vale 1 ponto; penalidade por erro; critérios de desempate..."
+                />
+                <span className="text-[11px] font-normal text-muted">Markdown opcional para preservar as observações da banca.</span>
+              </label>
+            </div>
+
+            <div className="grid gap-3">
+              <div>
+                <h4 className="text-sm font-bold text-ink">Peso oficial por disciplina</h4>
+                <p className="mt-1 text-[11px] text-muted">Deixe em branco quando o edital não informar peso para a disciplina.</p>
+              </div>
+              {subjects.length === 0 ? (
+                <p className="rounded-xl border border-dashed border-line p-3 text-xs text-muted">
+                  Cadastre disciplinas para informar os pesos da prova.
+                </p>
+              ) : (
+                <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                  {subjects.map((subject) => (
+                    <label key={subject.id} className={`${fieldClass} rounded-xl border border-line bg-paper/50 p-3`}>
+                      <span className="truncate" title={subject.name}>{subject.name}</span>
+                      <input
+                        className={inputClass}
+                        type="number"
+                        min="0.01"
+                        step="0.01"
+                        value={examWeights[subject.id] ?? ""}
+                        onChange={(event) =>
+                          setExamWeights((currentWeights) => ({
+                            ...currentWeights,
+                            [subject.id]: event.target.value,
+                          }))
+                        }
+                        disabled={isSavingExamConfig}
+                        placeholder="Sem peso"
+                      />
+                    </label>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="flex justify-end border-t border-line pt-3">
+              <button type="submit" className={buttonPrimaryClass} disabled={isSavingExamConfig}>
+                {isSavingExamConfig ? "Salvando..." : "Salvar regras e pesos"}
+              </button>
+            </div>
+          </form>
+        </section>
+        </div>
+      )}
+
+      {(!selectedPreparation || planTab === "subjects") && (
       <section className="grid gap-5" aria-labelledby="edital-grid-title">
+        {selectedPreparation && (
+          <NoticeStructureExtractor
+            key={`extract-${selectedPreparation.id}`}
+            preparationId={selectedPreparation.id}
+            referenceMaterialId={selectedPreparation.referenceMaterialId}
+            pdfMaterials={materials.filter((item) => item.mimeType === "application/pdf" && !item.sourceUrl)}
+            existingSubjects={subjects}
+            onApplied={(appliedMessage) => {
+              setSubjectActionMessage(appliedMessage);
+              onPlanChanged();
+            }}
+          />
+        )}
         <div className="flex items-center justify-between border-b border-line pb-3">
           <div>
             <Eyebrow>Seu conteúdo</Eyebrow>
@@ -1220,11 +1251,11 @@ export function PlanView({
         {currentPlan.preparations.length === 0 ? (
           <div className="glass-card rounded-2xl p-8 text-center">
             <h4 className="font-heading text-base font-bold text-ink">Nenhum concurso ou preparação cadastrado</h4>
-            <p className="mt-1 text-sm text-muted">Siga o primeiro passo acima para adicionar seu concurso. Depois, você poderá incluir as disciplinas.</p>
+            <p className="mt-1 text-sm text-muted">Use “Adicionar concurso” acima para criar seu concurso ou clique direto em “Agendar estudo”.</p>
           </div>
         ) : subjects.length === 0 ? (
           <div className="glass-card rounded-2xl p-8 text-center">
-            <p className="text-sm text-muted">Siga o segundo passo acima para adicionar a primeira disciplina.</p>
+            <p className="text-sm text-muted">Nenhuma disciplina cadastrada ainda. Use “+ Nova Disciplina” acima ou extraia a estrutura do edital.</p>
           </div>
         ) : (
           <div className="grid gap-3">
@@ -1323,6 +1354,9 @@ export function PlanView({
                     setSubjectParentId(subj.id);
                     setActiveModal("subject");
                   }} disabled={pendingSubjectId !== null}>+ Subassunto</button>
+                  <button type="button" className={`${buttonQuietClass} ml-auto text-danger hover:bg-danger-soft`} onClick={() => void handleArchiveSubject(subj)} disabled={pendingSubjectId !== null}>
+                    {subj.parentId ? "Excluir assunto" : "Excluir disciplina"}
+                  </button>
                 </div>
                   </details>
                   <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -1333,9 +1367,6 @@ export function PlanView({
                     }} className={`${buttonPrimaryClass} px-3 py-1.5 text-xs`}>
                       Agendar para esta disciplina
                     </button>
-                    <button type="button" className={`${buttonQuietClass} text-danger hover:bg-danger-soft`} onClick={() => void handleArchiveSubject(subj)} disabled={pendingSubjectId !== null}>
-                      {subj.parentId ? "Excluir assunto" : "Excluir disciplina"}
-                    </button>
                   </div>
                 </div>
               </div>
@@ -1343,6 +1374,7 @@ export function PlanView({
           </div>
         )}
       </section>
+      )}
     </div>
   );
 }

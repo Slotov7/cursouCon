@@ -2,8 +2,10 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   answerDiscursiveQuestion,
   createDiscursiveQuestion,
+  deleteDiscursiveQuestion,
   getDesktopErrorMessage,
   getDiscursiveQuestions,
+  updateDiscursiveQuestion,
 } from "../../shared/desktop/commands";
 import type {
   CreateDiscursiveQuestionRequest,
@@ -39,6 +41,9 @@ export function DiscursiveView({ plan, refreshKey }: DiscursiveViewProps) {
   const [selectedQuestionId, setSelectedQuestionId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isFormOpen, setIsFormOpen] = useState(false);
+  const [editingQuestionId, setEditingQuestionId] = useState<string | null>(null);
+  const [confirmingDeleteId, setConfirmingDeleteId] = useState<string | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isAnswering, setIsAnswering] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -136,15 +141,26 @@ export function DiscursiveView({ plan, refreshKey }: DiscursiveViewProps) {
     };
     setIsSaving(true);
     try {
-      const created = await createDiscursiveQuestion(request);
-      setQuestions((previous) => [created, ...previous]);
-      setSelectedQuestionId(created.id);
+      if (editingQuestionId) {
+        const updated = await updateDiscursiveQuestion({
+          id: editingQuestionId,
+          ...request,
+        });
+        setQuestions((previous) => previous.map((q) => (q.id === updated.id ? updated : q)));
+        setSelectedQuestionId(updated.id);
+        setMessage("Questão discursiva atualizada.");
+      } else {
+        const created = await createDiscursiveQuestion(request);
+        setQuestions((previous) => [created, ...previous]);
+        setSelectedQuestionId(created.id);
+        setMessage("Questão salva neste espaço.");
+      }
       setIsFormOpen(false);
+      setEditingQuestionId(null);
       setStatement("");
       setReference("");
       setRubric("");
       setSourceName("");
-      setMessage("Questão salva neste espaço.");
     } catch (operationError: unknown) {
       setFormError(getDesktopErrorMessage(operationError));
     } finally {
@@ -152,21 +168,50 @@ export function DiscursiveView({ plan, refreshKey }: DiscursiveViewProps) {
     }
   };
 
-  const handleAnswer = async () => {
-    if (isAnswering) return;
+  const handleDeleteQuestion = async (id: string) => {
+    if (isDeleting) return;
+    setIsDeleting(true);
+    setError(null);
+    setMessage(null);
+    try {
+      await deleteDiscursiveQuestion(id);
+      const next = questions.filter((q) => q.id !== id);
+      setQuestions(next);
+      if (selectedQuestionId === id) {
+        setSelectedQuestionId(next[0]?.id ?? null);
+      }
+      if (editingQuestionId === id) {
+        setEditingQuestionId(null);
+        setIsFormOpen(false);
+      }
+      setConfirmingDeleteId(null);
+      setMessage("Questão discursiva excluída.");
+    } catch (operationError: unknown) {
+      setError(getDesktopErrorMessage(operationError));
+    } finally {
+      setIsDeleting(false);
+    }
+  };
+
+  const handleAnswer = async (elapsedSecondsOverride?: number): Promise<boolean> => {
+    if (isAnswering) return false;
     if (!selectedQuestion || !response.trim()) {
       setError("Escreva uma resposta antes de salvar a tentativa.");
-      return;
+      return false;
     }
     setIsAnswering(true);
     setError(null);
     setMessage(null);
     try {
+      const elapsedSeconds =
+        elapsedSecondsOverride !== undefined
+          ? Math.max(0, Math.floor(elapsedSecondsOverride))
+          : Math.max(0, Math.floor((Date.now() - responseStartedAt.current) / 1000));
       const saved = await answerDiscursiveQuestion({
         questionId: selectedQuestion.id,
         responseMarkdown: response,
         selfAssessment,
-        elapsedSeconds: Math.max(0, Math.floor((Date.now() - responseStartedAt.current) / 1000)),
+        elapsedSeconds,
       });
       setQuestions((previous) => previous.map((question) => question.id === saved.question.id ? saved.question : question));
       setResponse("");
@@ -177,23 +222,40 @@ export function DiscursiveView({ plan, refreshKey }: DiscursiveViewProps) {
         return next;
       });
       setMessage("Sua resposta foi salva.");
+      return true;
     } catch (operationError: unknown) {
       setError(getDesktopErrorMessage(operationError));
+      return false;
     } finally {
       setIsAnswering(false);
     }
   };
 
   const openNewForm = () => {
-    if (isFormOpen) return;
     setFormError(null);
     setMessage(null);
+    setEditingQuestionId(null);
     setStatement("");
     setReference("");
     setRubric("");
     setSourceName("");
     setSubjectId(subjects[0]?.id ?? "");
     setIsFormOpen(true);
+  };
+
+  const openEditForm = (question: DiscursiveQuestionSummary) => {
+    setFormError(null);
+    setMessage(null);
+    setEditingQuestionId(question.id);
+    setStatement(question.statementMarkdown);
+    setReference(question.referenceMarkdown ?? "");
+    setRubric(question.rubricMarkdown ?? "");
+    setSourceName(question.sourceName ?? "");
+    setSubjectId(question.subjectId ?? "");
+    setIsFormOpen(true);
+    window.requestAnimationFrame(() => {
+      document.getElementById("new-discursive-title")?.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
   };
 
   return (
@@ -218,8 +280,13 @@ export function DiscursiveView({ plan, refreshKey }: DiscursiveViewProps) {
       {isFormOpen && (
         <section className="grid gap-4 rounded-2xl border border-amber-500/30 bg-amber-500/5 p-5" aria-labelledby="new-discursive-title">
           <div className="flex items-start justify-between gap-4">
-            <div><Eyebrow>Nova questão</Eyebrow><h3 id="new-discursive-title" className="mt-1 font-heading text-lg font-bold text-ink">Adicionar questão discursiva</h3></div>
-            <button type="button" className={buttonQuietClass} onClick={() => setIsFormOpen(false)}>Fechar</button>
+            <div>
+              <Eyebrow>{editingQuestionId ? "Editar questão" : "Nova questão"}</Eyebrow>
+              <h3 id="new-discursive-title" className="mt-1 font-heading text-lg font-bold text-ink">
+                {editingQuestionId ? "Editar questão discursiva" : "Adicionar questão discursiva"}
+              </h3>
+            </div>
+            <button type="button" className={buttonQuietClass} onClick={() => { setIsFormOpen(false); setEditingQuestionId(null); }}>Fechar</button>
           </div>
           <form className="grid gap-4" onSubmit={handleCreate}>
             <label className={fieldClass}>Enunciado da questão<textarea className={textareaClass} value={statement} onChange={(event) => setStatement(event.target.value)} maxLength={50000} rows={6} placeholder="Cole ou escreva a proposta de redação ou estudo de caso." /></label>
@@ -237,7 +304,12 @@ export function DiscursiveView({ plan, refreshKey }: DiscursiveViewProps) {
             </div>
             </details>
             {formError && <p className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-600" role="alert">{formError}</p>}
-            <div className="flex justify-end gap-2 border-t border-line pt-4"><button type="button" className={buttonQuietClass} onClick={() => setIsFormOpen(false)} disabled={isSaving}>Cancelar</button><button type="submit" className={buttonPrimaryClass} disabled={isSaving}>{isSaving ? "Salvando..." : "Salvar questão"}</button></div>
+            <div className="flex justify-end gap-2 border-t border-line pt-4">
+              <button type="button" className={buttonQuietClass} onClick={() => { setIsFormOpen(false); setEditingQuestionId(null); }} disabled={isSaving}>Cancelar</button>
+              <button type="submit" className={buttonPrimaryClass} disabled={isSaving}>
+                {isSaving ? "Salvando..." : editingQuestionId ? "Salvar alterações" : "Salvar questão"}
+              </button>
+            </div>
           </form>
         </section>
       )}
@@ -251,6 +323,48 @@ export function DiscursiveView({ plan, refreshKey }: DiscursiveViewProps) {
         </section>
 
         {questions.length > 0 && <section className="min-w-0 rounded-2xl border border-line bg-card p-5 shadow-xs lg:p-7">
+          {selectedQuestion && (
+            <div className="mb-4 flex flex-wrap items-center justify-end gap-2 border-b border-line pb-3">
+              <button
+                type="button"
+                className={`${buttonQuietClass} min-h-8 px-2.5 py-1 text-xs`}
+                onClick={() => openEditForm(selectedQuestion)}
+                disabled={isAnswering || isDeleting}
+              >
+                Editar questão
+              </button>
+              {confirmingDeleteId === selectedQuestion.id ? (
+                <div className="flex flex-wrap items-center gap-2 rounded-xl border border-danger-line bg-danger-soft px-3 py-1 text-xs" role="alert">
+                  <span className="font-semibold text-danger">Excluir esta questão e suas tentativas?</span>
+                  <button
+                    type="button"
+                    className={`${buttonPrimaryClass} min-h-7 bg-red-600 hover:bg-red-500 px-2.5 py-0.5 text-xs`}
+                    onClick={() => void handleDeleteQuestion(selectedQuestion.id)}
+                    disabled={isDeleting}
+                  >
+                    {isDeleting ? "Excluindo..." : "Confirmar"}
+                  </button>
+                  <button
+                    type="button"
+                    className={`${buttonQuietClass} min-h-7 px-2 py-0.5 text-xs`}
+                    onClick={() => setConfirmingDeleteId(null)}
+                    disabled={isDeleting}
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className={`${buttonQuietClass} min-h-8 px-2.5 py-1 text-xs text-danger hover:bg-danger-soft`}
+                  onClick={() => setConfirmingDeleteId(selectedQuestion.id)}
+                  disabled={isAnswering || isDeleting}
+                >
+                  Excluir questão
+                </button>
+              )}
+            </div>
+          )}
           {selectedQuestion && <DiscursiveRunner question={selectedQuestion} isSaving={isAnswering} response={response} selfAssessment={selfAssessment} onResponseChange={updateResponseDraft} onSelfAssessmentChange={updateAssessmentDraft} onSave={handleAnswer} />}
         </section>}
       </div>
@@ -265,26 +379,137 @@ type DiscursiveRunnerProps = {
   selfAssessment: DiscursiveSelfAssessment;
   onResponseChange: (value: string) => void;
   onSelfAssessmentChange: (value: DiscursiveSelfAssessment) => void;
-  onSave: () => void;
+  onSave: (elapsedSeconds: number) => Promise<boolean>;
 };
 
 function DiscursiveRunner({ question, isSaving, response, selfAssessment, onResponseChange, onSelfAssessmentChange, onSave }: DiscursiveRunnerProps) {
+  const [step, setStep] = useState<"write" | "evaluate">("write");
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+
+  useEffect(() => {
+    setStep("write");
+    setElapsedSeconds(0);
+  }, [question.id]);
+
+  useEffect(() => {
+    if (step !== "write") return;
+    const intervalId = window.setInterval(() => {
+      setElapsedSeconds((current) => current + 1);
+    }, 1000);
+    return () => window.clearInterval(intervalId);
+  }, [step, question.id]);
+
+  const formattedElapsed = `${String(Math.floor(elapsedSeconds / 60)).padStart(2, "0")}:${String(elapsedSeconds % 60).padStart(2, "0")}`;
+
   return (
     <div className="grid gap-5">
-      <div className="border-b border-line pb-4"><Eyebrow>{question.subjectName ?? "Sem assunto"}</Eyebrow><h3 className="mt-2 font-heading text-xl font-bold text-ink">Enunciado</h3></div>
-      <MarkdownContent source={question.statementMarkdown} className="question-body font-reading text-[1.05rem] font-medium leading-[1.7] text-ink" />
-      <div className="grid gap-3 rounded-xl border border-line bg-paper/60 p-4">
-        <label className={fieldClass}>Sua resposta<textarea className={textareaClass} value={response} onChange={(event) => onResponseChange(event.target.value)} maxLength={50000} rows={9} placeholder="Estruture sua resposta, cite fundamentos e conclua." /></label>
-          <div className="flex flex-wrap items-end justify-between gap-3"><label className={`${fieldClass} min-w-48`}>Como você avalia sua resposta?<select className={selectClass} value={selfAssessment} onChange={(event) => onSelfAssessmentChange(event.target.value as DiscursiveSelfAssessment)}>{Object.entries(SELF_ASSESSMENT_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label><button type="button" className={buttonPrimaryClass} onClick={onSave} disabled={isSaving || !response.trim()}>{isSaving ? "Salvando..." : "Salvar resposta"}</button></div>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-4">
+        <div>
+          <Eyebrow>{question.subjectName ?? "Sem assunto"}</Eyebrow>
+          <h3 className="mt-2 font-heading text-xl font-bold text-ink">Enunciado</h3>
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="rounded-full border border-line bg-paper px-3 py-1 font-mono text-xs font-semibold text-ink tabular-nums" title="Tempo na resposta atual">
+            ⏱ {formattedElapsed}
+          </span>
+          <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-[11px] font-bold text-amber-700 dark:text-amber-300">
+            {step === "write" ? "Etapa 1/2 · Escrever" : "Etapa 2/2 · Comparar e avaliar"}
+          </span>
+        </div>
       </div>
-      {question.latestAttempt && <section className="grid gap-3 rounded-xl border border-blue-500/25 bg-blue-500/5 p-4" aria-labelledby="latest-discursive-attempt-title"><div className="flex flex-wrap items-center justify-between gap-3"><h4 id="latest-discursive-attempt-title" className="text-xs font-bold uppercase tracking-wide text-blue-700 dark:text-blue-300">Última tentativa</h4><span className="rounded-full border border-blue-500/25 bg-card px-2.5 py-1 text-[11px] font-semibold text-blue-700 dark:text-blue-300">{SELF_ASSESSMENT_LABELS[question.latestAttempt.selfAssessment]}</span></div><MarkdownContent source={question.latestAttempt.responseMarkdown} /></section>}
-      <div className="grid gap-3 sm:grid-cols-2"><ReferenceBlock title="Referência esperada" source={question.referenceMarkdown} /><ReferenceBlock title="Rubrica de correção" source={question.rubricMarkdown} /></div>
+      <MarkdownContent source={question.statementMarkdown} className="question-body font-reading text-[1.05rem] font-medium leading-[1.7] text-ink" />
+
+      {step === "write" ? (
+        <div className="grid gap-3 rounded-xl border border-line bg-paper/60 p-4">
+          <label className={fieldClass}>
+            Sua resposta
+            <textarea
+              className={textareaClass}
+              value={response}
+              onChange={(event) => onResponseChange(event.target.value)}
+              maxLength={50000}
+              rows={9}
+              placeholder="Estruture sua resposta, cite fundamentos e conclua."
+            />
+          </label>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <span className="text-xs text-muted">Escreva primeiro sem olhar a referência; depois compare e autoavalie.</span>
+            <button
+              type="button"
+              className={buttonPrimaryClass}
+              onClick={() => setStep("evaluate")}
+              disabled={!response.trim()}
+            >
+              Comparar com referência e avaliar →
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="grid gap-4 rounded-xl border border-amber-500/30 bg-amber-500/5 p-4">
+          <div className="grid gap-4 lg:grid-cols-2">
+            <section className="grid content-start gap-2 rounded-xl border border-line bg-card p-4">
+              <h4 className="text-xs font-bold uppercase tracking-wide text-ink">Sua resposta</h4>
+              <MarkdownContent source={response} />
+            </section>
+            <div className="grid content-start gap-3">
+              <section className="grid gap-2 rounded-xl border border-emerald-500/25 bg-card p-4">
+                <h4 className="text-xs font-bold uppercase tracking-wide text-emerald-700 dark:text-emerald-300">Referência esperada</h4>
+                <div className="text-sm text-ink">{question.referenceMarkdown ? <MarkdownContent source={question.referenceMarkdown} /> : <span className="text-muted">Nenhuma referência cadastrada.</span>}</div>
+              </section>
+              <section className="grid gap-2 rounded-xl border border-line bg-card p-4">
+                <h4 className="text-xs font-bold uppercase tracking-wide text-ink">Rubrica de correção</h4>
+                <div className="text-sm text-ink">{question.rubricMarkdown ? <MarkdownContent source={question.rubricMarkdown} /> : <span className="text-muted">Nenhuma rubrica cadastrada.</span>}</div>
+              </section>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-end justify-between gap-3 border-t border-line pt-4">
+            <label className={`${fieldClass} min-w-52`}>
+              Como você avalia sua resposta?
+              <select
+                className={selectClass}
+                value={selfAssessment}
+                onChange={(event) => onSelfAssessmentChange(event.target.value as DiscursiveSelfAssessment)}
+              >
+                {Object.entries(SELF_ASSESSMENT_LABELS).map(([value, label]) => (
+                  <option key={value} value={value}>{label}</option>
+                ))}
+              </select>
+            </label>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className={buttonQuietClass} onClick={() => setStep("write")} disabled={isSaving}>
+                ← Voltar para editar
+              </button>
+              <button
+                type="button"
+                className={buttonPrimaryClass}
+                onClick={async () => {
+                  const saved = await onSave(elapsedSeconds);
+                  if (saved) {
+                    setStep("write");
+                    setElapsedSeconds(0);
+                  }
+                }}
+                disabled={isSaving || !response.trim()}
+              >
+                {isSaving ? "Salvando..." : "Salvar tentativa"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {question.latestAttempt && (
+        <section className="grid gap-3 rounded-xl border border-blue-500/25 bg-blue-500/5 p-4" aria-labelledby="latest-discursive-attempt-title">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h4 id="latest-discursive-attempt-title" className="text-xs font-bold uppercase tracking-wide text-blue-700 dark:text-blue-300">Última tentativa salva</h4>
+            <span className="rounded-full border border-blue-500/25 bg-card px-2.5 py-1 text-[11px] font-semibold text-blue-700 dark:text-blue-300">{SELF_ASSESSMENT_LABELS[question.latestAttempt.selfAssessment]}</span>
+          </div>
+          <MarkdownContent source={question.latestAttempt.responseMarkdown} />
+        </section>
+      )}
     </div>
   );
-}
-
-function ReferenceBlock({ title, source }: { title: string; source: string | null }) {
-  return <details className="rounded-xl border border-line bg-paper/60 p-4"><summary className="cursor-pointer text-xs font-bold text-ink">{title}</summary><div className="mt-3 text-sm text-muted">{source ? <MarkdownContent source={source} /> : "Nenhum conteúdo registrado."}</div></details>;
 }
 
 function InlineNotice({ tone, message, onClose }: { tone: "error" | "success"; message: string; onClose: () => void }) {

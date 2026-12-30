@@ -3,7 +3,7 @@ use crate::application::discursive_service::DiscursiveStore;
 use crate::application::workspace_service::WorkspaceError;
 use crate::domain::discursive::{
     AnswerDiscursiveQuestionInput, AnswerDiscursiveQuestionResult, CreateDiscursiveQuestionInput,
-    DiscursiveAttemptSummary, DiscursiveQuestionSummary,
+    DiscursiveAttemptSummary, DiscursiveQuestionSummary, UpdateDiscursiveQuestionInput,
 };
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use uuid::Uuid;
@@ -88,6 +88,133 @@ impl DiscursiveStore for LocalWorkspaceStore {
             .commit()
             .map_err(|error| map_database_error("confirmar criação da discursiva", error))?;
         Ok(question)
+    }
+
+    fn update_discursive_question(
+        &self,
+        input: &UpdateDiscursiveQuestionInput,
+    ) -> Result<DiscursiveQuestionSummary, WorkspaceError> {
+        let mut connection = self.active_database()?;
+        let transaction = connection
+            .transaction()
+            .map_err(|error| map_database_error("iniciar atualização da discursiva", error))?;
+        if let Some(subject_id) = input.subject_id.as_deref() {
+            ensure_subject_exists(&transaction, subject_id)?;
+        }
+
+        let changed = transaction
+            .execute(
+                "UPDATE questions
+                 SET statement_markdown = ?1, source_name = ?2, board = ?3,
+                     organization = ?4, role = ?5, exam_year = ?6,
+                     updated_at = CURRENT_TIMESTAMP
+                 WHERE id = ?7 AND is_discursive = 1",
+                params![
+                    input.statement_markdown.as_str(),
+                    input.source_name.as_deref(),
+                    input.board.as_deref(),
+                    input.organization.as_deref(),
+                    input.role.as_deref(),
+                    input.exam_year,
+                    input.id.as_str(),
+                ],
+            )
+            .map_err(|error| map_database_error("atualizar discursiva", error))?;
+        if changed == 0 {
+            return Err(WorkspaceError::InvalidInput(
+                "A discursiva escolhida não existe mais.".to_string(),
+            ));
+        }
+
+        transaction
+            .execute(
+                "INSERT INTO discursive_question_details (question_id, reference_markdown, rubric_markdown)
+                 VALUES (?1, ?2, ?3)
+                 ON CONFLICT(question_id) DO UPDATE SET
+                     reference_markdown = excluded.reference_markdown,
+                     rubric_markdown = excluded.rubric_markdown",
+                params![
+                    input.id.as_str(),
+                    input.reference_markdown.as_deref(),
+                    input.rubric_markdown.as_deref(),
+                ],
+            )
+            .map_err(|error| map_database_error("atualizar referência da discursiva", error))?;
+
+        transaction
+            .execute(
+                "DELETE FROM question_subjects WHERE question_id = ?1",
+                params![input.id.as_str()],
+            )
+            .map_err(|error| map_database_error("limpar assunto anterior da discursiva", error))?;
+        if let Some(subject_id) = input.subject_id.as_deref() {
+            transaction
+                .execute(
+                    "INSERT INTO question_subjects (question_id, subject_id) VALUES (?1, ?2)",
+                    params![input.id.as_str(), subject_id],
+                )
+                .map_err(|error| map_database_error("vincular discursiva ao assunto", error))?;
+        }
+
+        let question = load_discursive_question(&transaction, &input.id)?;
+        transaction
+            .commit()
+            .map_err(|error| map_database_error("confirmar atualização da discursiva", error))?;
+        Ok(question)
+    }
+
+    fn delete_discursive_question(&self, question_id: &str) -> Result<(), WorkspaceError> {
+        let mut connection = self.active_database()?;
+        let transaction = connection
+            .transaction()
+            .map_err(|error| map_database_error("iniciar exclusão da discursiva", error))?;
+        let exists: Option<i64> = transaction
+            .query_row(
+                "SELECT 1 FROM questions WHERE id = ?1 AND is_discursive = 1",
+                params![question_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|error| map_database_error("validar exclusão da discursiva", error))?;
+        if exists.is_none() {
+            return Err(WorkspaceError::InvalidInput(
+                "A discursiva escolhida não existe mais.".to_string(),
+            ));
+        }
+        transaction
+            .execute(
+                "DELETE FROM question_revisions WHERE question_id = ?1",
+                params![question_id],
+            )
+            .map_err(|error| map_database_error("excluir revisões da discursiva", error))?;
+        transaction
+            .execute(
+                "DELETE FROM question_attempts WHERE question_id = ?1",
+                params![question_id],
+            )
+            .map_err(|error| map_database_error("excluir tentativas da discursiva", error))?;
+        transaction
+            .execute(
+                "DELETE FROM question_subjects WHERE question_id = ?1",
+                params![question_id],
+            )
+            .map_err(|error| map_database_error("excluir vínculos da discursiva", error))?;
+        transaction
+            .execute(
+                "DELETE FROM discursive_question_details WHERE question_id = ?1",
+                params![question_id],
+            )
+            .map_err(|error| map_database_error("excluir detalhes da discursiva", error))?;
+        transaction
+            .execute(
+                "DELETE FROM questions WHERE id = ?1 AND is_discursive = 1",
+                params![question_id],
+            )
+            .map_err(|error| map_database_error("excluir discursiva", error))?;
+        transaction
+            .commit()
+            .map_err(|error| map_database_error("confirmar exclusão da discursiva", error))?;
+        Ok(())
     }
 
     fn answer_discursive_question(
@@ -262,4 +389,67 @@ fn ensure_subject_exists(
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::application::workspace_service::WorkspaceStore;
+    use std::fs;
+
+    #[test]
+    fn creates_updates_and_deletes_discursive_question() {
+        let workspace_path =
+            std::env::temp_dir().join(format!("cursoucon-discursive-{}", Uuid::new_v4()));
+        let app_data_dir =
+            std::env::temp_dir().join(format!("cursoucon-discursive-data-{}", Uuid::new_v4()));
+        let store = LocalWorkspaceStore::new(app_data_dir.clone());
+        store
+            .create_workspace(&workspace_path, "Discursivas de teste")
+            .expect("o espaço de fixture deve ser criado");
+
+        let created = store
+            .create_discursive_question(&CreateDiscursiveQuestionInput {
+                statement_markdown: "Discorra sobre controle de constitucionalidade.".to_string(),
+                reference_markdown: Some("Controle difuso e concentrado.".to_string()),
+                rubric_markdown: Some("Citar CF/88.".to_string()),
+                source_name: Some("Prova modelo".to_string()),
+                board: None,
+                organization: None,
+                role: None,
+                exam_year: None,
+                subject_id: None,
+            })
+            .expect("deve criar discursiva");
+
+        let updated = store
+            .update_discursive_question(&UpdateDiscursiveQuestionInput {
+                id: created.id.clone(),
+                statement_markdown: "Discorra sobre controle concentrado.".to_string(),
+                reference_markdown: Some("ADI, ADC e ADPF.".to_string()),
+                rubric_markdown: None,
+                source_name: Some("Prova atualizada".to_string()),
+                board: None,
+                organization: None,
+                role: None,
+                exam_year: None,
+                subject_id: None,
+            })
+            .expect("deve atualizar discursiva");
+        assert_eq!(updated.statement_markdown, "Discorra sobre controle concentrado.");
+        assert_eq!(updated.reference_markdown.as_deref(), Some("ADI, ADC e ADPF."));
+        assert_eq!(updated.rubric_markdown, None);
+
+        store
+            .delete_discursive_question(&created.id)
+            .expect("deve excluir discursiva");
+        assert!(store
+            .list_discursive_questions()
+            .expect("listar após exclusão")
+            .is_empty());
+        assert!(store.delete_discursive_question(&created.id).is_err());
+
+        let _ = fs::remove_dir_all(workspace_path);
+        let _ = fs::remove_dir_all(app_data_dir);
+    }
 }
