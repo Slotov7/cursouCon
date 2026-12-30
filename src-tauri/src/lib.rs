@@ -84,6 +84,8 @@ pub fn run() -> Result<(), tauri::Error> {
             commands::question::set_notebook_entry,
             commands::question::preview_question_import,
             commands::question::import_questions,
+            commands::question::preview_question_import_text,
+            commands::question::import_questions_text,
             commands::question::export_questions,
             commands::simulation::get_simulations,
             commands::simulation::get_simulation,

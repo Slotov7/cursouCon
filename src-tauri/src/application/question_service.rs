@@ -12,7 +12,7 @@ use crate::domain::question::{
     SetQuestionNotebookInput,
 };
 use crate::domain::question_transfer::{
-    QuestionExportResult, QuestionImportPreview, QuestionImportResult,
+    QuestionExportResult, QuestionImportOptions, QuestionImportPreview, QuestionImportResult,
 };
 use std::path::Path;
 
@@ -51,11 +51,27 @@ pub trait QuestionStore {
         notebook_id: &str,
     ) -> Result<Vec<QuestionNotebookEntrySummary>, WorkspaceError>;
     fn set_notebook_entry(&self, input: &SetQuestionNotebookInput) -> Result<bool, WorkspaceError>;
-    fn preview_import(&self, source_path: &Path) -> Result<QuestionImportPreview, WorkspaceError>;
+    fn preview_import(
+        &self,
+        source_path: &Path,
+        options: &QuestionImportOptions,
+    ) -> Result<QuestionImportPreview, WorkspaceError>;
     fn import_questions(
         &self,
         source_path: &Path,
         expected_file_hash: &str,
+        options: &QuestionImportOptions,
+    ) -> Result<QuestionImportResult, WorkspaceError>;
+    fn preview_import_text(
+        &self,
+        json_text: &str,
+        options: &QuestionImportOptions,
+    ) -> Result<QuestionImportPreview, WorkspaceError>;
+    fn import_questions_text(
+        &self,
+        json_text: &str,
+        expected_file_hash: &str,
+        options: &QuestionImportOptions,
     ) -> Result<QuestionImportResult, WorkspaceError>;
     fn export_questions(&self) -> Result<QuestionExportResult, WorkspaceError>;
     fn create_external_question_batch(
@@ -162,16 +178,37 @@ impl<S: QuestionStore> QuestionService<S> {
     pub fn preview_import(
         &self,
         source_path: &Path,
+        options: QuestionImportOptions,
     ) -> Result<QuestionImportPreview, WorkspaceError> {
-        self.store.preview_import(source_path)
+        self.store.preview_import(source_path, &options)
     }
 
     pub fn import_questions(
         &self,
         source_path: &Path,
         expected_file_hash: &str,
+        options: QuestionImportOptions,
     ) -> Result<QuestionImportResult, WorkspaceError> {
-        self.store.import_questions(source_path, expected_file_hash)
+        self.store
+            .import_questions(source_path, expected_file_hash, &options)
+    }
+
+    pub fn preview_import_text(
+        &self,
+        json_text: &str,
+        options: QuestionImportOptions,
+    ) -> Result<QuestionImportPreview, WorkspaceError> {
+        self.store.preview_import_text(json_text, &options)
+    }
+
+    pub fn import_questions_text(
+        &self,
+        json_text: &str,
+        expected_file_hash: &str,
+        options: QuestionImportOptions,
+    ) -> Result<QuestionImportResult, WorkspaceError> {
+        self.store
+            .import_questions_text(json_text, expected_file_hash, &options)
     }
 
     pub fn export_questions(&self) -> Result<QuestionExportResult, WorkspaceError> {

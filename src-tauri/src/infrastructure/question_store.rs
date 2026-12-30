@@ -10,10 +10,11 @@ use crate::domain::question::{
     ReviseQuestionResult, SetQuestionContestRelationInput, SetQuestionNotebookInput,
 };
 use crate::domain::question_transfer::{
-    duplicate_external_id, export_item_from_summary, new_export_document, parse_question_document,
-    question_content_hash, transfer_item_to_input, validate_attachment_reference,
-    QuestionAttachmentReference, QuestionExportResult, QuestionImportIssue, QuestionImportPreview,
-    QuestionImportResult, QuestionTransferItem,
+    duplicate_external_id, export_item_from_summary, new_export_document,
+    normalize_subject_match_key, parse_question_document, question_content_hash,
+    transfer_item_to_input, validate_attachment_reference, QuestionAttachmentReference,
+    QuestionExportResult, QuestionImportIssue, QuestionImportOptions, QuestionImportPreview,
+    QuestionImportPreviewItem, QuestionImportResult, QuestionTransferItem,
 };
 use crate::domain::study::{calculate_question_xp, QUESTION_XP_RULES_VERSION};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
@@ -790,129 +791,20 @@ impl QuestionStore for LocalWorkspaceStore {
         Ok(input.included)
     }
 
-    fn preview_import(&self, source_path: &Path) -> Result<QuestionImportPreview, WorkspaceError> {
+    fn preview_import(
+        &self,
+        source_path: &Path,
+        options: &QuestionImportOptions,
+    ) -> Result<QuestionImportPreview, WorkspaceError> {
         let (bytes, file_hash) = read_import_file(source_path)?;
-        let document = parse_question_document(&bytes).map_err(WorkspaceError::InvalidInput)?;
-        let connection = self.active_database()?;
-        let existing_hashes = load_question_hashes(&connection)?;
-        let mut seen_hashes = HashSet::new();
-        let mut seen_external_ids = HashSet::new();
-        let mut issues = Vec::new();
-        let mut valid = 0_i64;
-        let mut duplicates = 0_i64;
-        let mut legacy_discipline_unmatched = false;
-
-        for (position, item_result) in document.questions.iter().enumerate() {
-            let index = i64::try_from(position + 1).map_err(|_| {
-                WorkspaceError::InvalidInput("O lote de questões é grande demais.".to_string())
-            })?;
-            let item = match item_result {
-                Ok(item) => item,
-                Err(message) => {
-                    issues.push(QuestionImportIssue {
-                        index,
-                        kind: "invalid".to_string(),
-                        external_id: None,
-                        message: message.clone(),
-                    });
-                    continue;
-                }
-            };
-            let external_id = item.external_id.clone();
-            if let Err(message) = duplicate_external_id(&mut seen_external_ids, external_id.clone())
-            {
-                issues.push(QuestionImportIssue {
-                    index,
-                    kind: "invalid".to_string(),
-                    external_id,
-                    message,
-                });
-                continue;
-            }
-            let mut input = match transfer_item_to_input(item) {
-                Ok(input) => input,
-                Err(message) => {
-                    issues.push(QuestionImportIssue {
-                        index,
-                        kind: "invalid".to_string(),
-                        external_id,
-                        message,
-                    });
-                    continue;
-                }
-            };
-            if let Some(discipline) = document.legacy_discipline.as_deref() {
-                match subject_id_by_name(&connection, discipline)? {
-                    Some(subject_id) => input.subject_id = Some(subject_id),
-                    None => legacy_discipline_unmatched = true,
-                }
-            }
-            if let Err(message) = prepare_item_attachments(&document.attachments, item, source_path)
-            {
-                issues.push(QuestionImportIssue {
-                    index,
-                    kind: "invalid".to_string(),
-                    external_id,
-                    message,
-                });
-                continue;
-            }
-            if let Some(subject_id) = input.subject_id.as_deref() {
-                if !subject_exists(&connection, subject_id)? {
-                    issues.push(QuestionImportIssue {
-                        index,
-                        kind: "invalid".to_string(),
-                        external_id,
-                        message: "O assunto referenciado não existe neste espaço.".to_string(),
-                    });
-                    continue;
-                }
-            }
-            let content_hash =
-                question_content_hash(&input).map_err(WorkspaceError::Serialization)?;
-            if existing_hashes.contains(&content_hash) || !seen_hashes.insert(content_hash) {
-                duplicates += 1;
-                issues.push(QuestionImportIssue {
-                    index,
-                    kind: "duplicate".to_string(),
-                    external_id,
-                    message: "A questão já existe ou aparece repetida neste lote.".to_string(),
-                });
-                continue;
-            }
-            valid += 1;
-        }
-
-        let total = i64::try_from(document.questions.len()).map_err(|_| {
-            WorkspaceError::InvalidInput("O lote de questões é grande demais.".to_string())
-        })?;
-        if legacy_discipline_unmatched {
-            issues.push(QuestionImportIssue {
-                index: 1,
-                kind: "warning".to_string(),
-                external_id: None,
-                message: format!(
-                    "A disciplina '{}' não foi encontrada de forma única neste espaço. As questões serão importadas sem vínculo com uma disciplina.",
-                    document.legacy_discipline.as_deref().unwrap_or_default()
-                ),
-            });
-        }
-        let invalid = total - valid - duplicates;
-        Ok(QuestionImportPreview {
-            schema_version: document.schema_version,
-            total,
-            valid,
-            invalid,
-            duplicates,
-            file_hash,
-            issues,
-        })
+        self.preview_import_bytes(&bytes, file_hash, Some(source_path), options)
     }
 
     fn import_questions(
         &self,
         source_path: &Path,
         expected_file_hash: &str,
+        options: &QuestionImportOptions,
     ) -> Result<QuestionImportResult, WorkspaceError> {
         let (bytes, file_hash) = read_import_file(source_path)?;
         if file_hash != expected_file_hash {
@@ -920,111 +812,31 @@ impl QuestionStore for LocalWorkspaceStore {
                 "O arquivo mudou depois da prévia; faça a prévia novamente.".to_string(),
             ));
         }
-        let document = parse_question_document(&bytes).map_err(WorkspaceError::InvalidInput)?;
-        let mut connection = self.active_database()?;
-        let existing_hashes = load_question_hashes(&connection)?;
-        let mut seen_hashes = HashSet::new();
-        let mut seen_external_ids = HashSet::new();
-        let mut candidates = Vec::new();
-        let mut skipped_invalid = 0_i64;
-        let mut skipped_duplicates = 0_i64;
+        self.import_questions_bytes(&bytes, Some(source_path), options)
+    }
 
-        for item_result in &document.questions {
-            let item = match item_result {
-                Ok(item) => item,
-                Err(_) => {
-                    skipped_invalid += 1;
-                    continue;
-                }
-            };
-            if duplicate_external_id(&mut seen_external_ids, item.external_id.clone()).is_err() {
-                skipped_invalid += 1;
-                continue;
-            }
-            let mut input = match transfer_item_to_input(item) {
-                Ok(input) => input,
-                Err(_) => {
-                    skipped_invalid += 1;
-                    continue;
-                }
-            };
-            if let Some(discipline) = document.legacy_discipline.as_deref() {
-                input.subject_id = subject_id_by_name(&connection, discipline)?;
-            }
-            let attachments =
-                match prepare_item_attachments(&document.attachments, item, source_path) {
-                    Ok(attachments) => attachments,
-                    Err(_) => {
-                        skipped_invalid += 1;
-                        continue;
-                    }
-                };
-            if let Some(subject_id) = input.subject_id.as_deref() {
-                if !subject_exists(&connection, subject_id)? {
-                    skipped_invalid += 1;
-                    continue;
-                }
-            }
-            let content_hash =
-                question_content_hash(&input).map_err(WorkspaceError::Serialization)?;
-            if existing_hashes.contains(&content_hash) || !seen_hashes.insert(content_hash) {
-                skipped_duplicates += 1;
-                continue;
-            }
-            candidates.push(ImportCandidate { input, attachments });
+    fn preview_import_text(
+        &self,
+        json_text: &str,
+        options: &QuestionImportOptions,
+    ) -> Result<QuestionImportPreview, WorkspaceError> {
+        let (bytes, file_hash) = read_import_text(json_text)?;
+        self.preview_import_bytes(bytes, file_hash, None, options)
+    }
+
+    fn import_questions_text(
+        &self,
+        json_text: &str,
+        expected_file_hash: &str,
+        options: &QuestionImportOptions,
+    ) -> Result<QuestionImportResult, WorkspaceError> {
+        let (bytes, file_hash) = read_import_text(json_text)?;
+        if file_hash != expected_file_hash {
+            return Err(WorkspaceError::InvalidInput(
+                "O JSON mudou depois da prévia; analise novamente antes de importar.".to_string(),
+            ));
         }
-
-        let workspace = self
-            .active_workspace()?
-            .ok_or(WorkspaceError::NoActiveWorkspace)?;
-        let written_blobs = publish_import_attachments(&workspace.path, &candidates)?;
-        let commit_result: Result<(usize, i64), WorkspaceError> = (|| {
-            let transaction = connection
-                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-                .map_err(|error| map_database_error("iniciar importação de questões", error))?;
-            let mut imported_count = 0usize;
-            let mut tx_skipped_duplicates = 0i64;
-            for candidate in &candidates {
-                let content_hash = question_content_hash(&candidate.input)
-                    .map_err(WorkspaceError::Serialization)?;
-                let already_exists: Option<i64> = transaction
-                    .query_row(
-                        "SELECT 1 FROM questions WHERE content_hash = ?1 LIMIT 1",
-                        params![content_hash.as_str()],
-                        |row| row.get(0),
-                    )
-                    .optional()
-                    .map_err(|error| map_database_error("verificar questão duplicada", error))?;
-                if already_exists.is_some() {
-                    tx_skipped_duplicates += 1;
-                    continue;
-                }
-                let question_id = insert_question(&transaction, &candidate.input)?;
-                insert_question_attachments(&transaction, &question_id, &candidate.attachments)?;
-                imported_count += 1;
-            }
-            transaction
-                .commit()
-                .map_err(|error| map_database_error("confirmar importação de questões", error))?;
-            Ok((imported_count, tx_skipped_duplicates))
-        })();
-        let (imported_count, tx_skipped_duplicates) = match commit_result {
-            Ok(counts) => counts,
-            Err(error) => {
-                for blob_path in written_blobs {
-                    let _ = fs::remove_file(blob_path);
-                }
-                return Err(error);
-            }
-        };
-
-        Ok(QuestionImportResult {
-            imported: i64::try_from(imported_count).map_err(|_| {
-                WorkspaceError::InvalidInput("O lote de questões é grande demais.".to_string())
-            })?,
-            skipped_invalid,
-            skipped_duplicates: skipped_duplicates + tx_skipped_duplicates,
-        })
+        self.import_questions_bytes(bytes, None, options)
     }
 
     fn export_questions(&self) -> Result<QuestionExportResult, WorkspaceError> {
@@ -1845,35 +1657,571 @@ fn ensure_subject_exists(
     Ok(())
 }
 
-fn subject_exists(connection: &Connection, subject_id: &str) -> Result<bool, WorkspaceError> {
-    let exists: Option<i64> = connection
-        .query_row(
-            "SELECT 1 FROM subjects WHERE id = ?1 AND archived_at IS NULL",
-            params![subject_id],
-            |row| row.get(0),
-        )
-        .optional()
-        .map_err(|error| map_database_error("verificar assunto da questão", error))?;
-    Ok(exists.is_some())
+const MAX_PREVIEW_ITEMS: usize = 100;
+
+struct ActiveSubjectLookup {
+    by_id: HashMap<String, String>,
+    by_key: HashMap<String, Vec<(String, String)>>,
 }
 
-fn subject_id_by_name(
-    connection: &Connection,
-    name: &str,
-) -> Result<Option<String>, WorkspaceError> {
-    let mut statement = connection
-        .prepare(
-            "SELECT id FROM subjects
-             WHERE archived_at IS NULL AND lower(trim(name)) = lower(trim(?1))
-             LIMIT 2",
-        )
-        .map_err(|error| map_database_error("preparar vínculo da disciplina importada", error))?;
-    let matches = statement
-        .query_map(params![name], |row| row.get::<_, String>(0))
-        .map_err(|error| map_database_error("buscar disciplina importada", error))?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| map_database_error("ler disciplina importada", error))?;
-    Ok((matches.len() == 1).then(|| matches[0].clone()))
+impl ActiveSubjectLookup {
+    fn load(connection: &Connection) -> Result<Self, WorkspaceError> {
+        let mut statement = connection
+            .prepare("SELECT id, name FROM subjects WHERE archived_at IS NULL")
+            .map_err(|error| map_database_error("preparar consulta de assuntos ativos", error))?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(|error| map_database_error("consultar assuntos ativos", error))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| map_database_error("ler assuntos ativos", error))?;
+        let mut by_id = HashMap::with_capacity(rows.len());
+        let mut by_key: HashMap<String, Vec<(String, String)>> = HashMap::new();
+        for (id, name) in rows {
+            let key = normalize_subject_match_key(&name);
+            by_id.insert(id.clone(), name.clone());
+            by_key.entry(key).or_default().push((id, name));
+        }
+        Ok(Self { by_id, by_key })
+    }
+
+    fn resolve_by_name(&self, name: &str) -> Option<(String, String)> {
+        let key = normalize_subject_match_key(name);
+        if key.is_empty() {
+            return None;
+        }
+        let matches = self.by_key.get(&key)?;
+        (matches.len() == 1).then(|| matches[0].clone())
+    }
+
+    fn name_for_id(&self, id: &str) -> Option<&str> {
+        self.by_id.get(id).map(String::as_str)
+    }
+}
+
+fn read_import_text(json_text: &str) -> Result<(&[u8], String), WorkspaceError> {
+    let bytes = json_text.as_bytes();
+    if bytes.is_empty() || json_text.trim().is_empty() {
+        return Err(WorkspaceError::InvalidInput(
+            "Cole o conteúdo JSON antes de analisar.".to_string(),
+        ));
+    }
+    if bytes.len() as u64 > MAX_IMPORT_FILE_BYTES {
+        return Err(WorkspaceError::InvalidInput(
+            "O JSON colado excede o limite permitido de 10 MB.".to_string(),
+        ));
+    }
+    let file_hash = format!("{:x}", Sha256::digest(bytes));
+    Ok((bytes, file_hash))
+}
+
+fn statement_preview_excerpt(statement: &str) -> String {
+    let collapsed = statement.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut chars = collapsed.chars();
+    let excerpt: String = chars.by_ref().take(160).collect();
+    if chars.next().is_some() {
+        format!("{excerpt}…")
+    } else {
+        excerpt
+    }
+}
+
+fn resolve_item_subject(
+    lookup: &ActiveSubjectLookup,
+    explicit_subject_id: Option<&str>,
+    requested_subject_name: Option<&str>,
+    fallback_subject_id: Option<&str>,
+) -> Result<(Option<String>, Option<String>, Option<String>), String> {
+    if let Some(subject_id) = explicit_subject_id {
+        return match lookup.name_for_id(subject_id) {
+            Some(name) => Ok((Some(subject_id.to_string()), Some(name.to_string()), None)),
+            None => Err("O assunto referenciado não existe neste espaço.".to_string()),
+        };
+    }
+
+    let mut unmatched_name: Option<String> = None;
+    if let Some(requested_name) = requested_subject_name.map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some((matched_id, matched_name)) = lookup.resolve_by_name(requested_name) {
+            return Ok((Some(matched_id), Some(matched_name), None));
+        }
+        unmatched_name = Some(requested_name.to_string());
+    }
+
+    if let Some(fallback_id) = fallback_subject_id {
+        let Some(fallback_name) = lookup.name_for_id(fallback_id) else {
+            return Err("O assunto padrão selecionado não existe neste espaço.".to_string());
+        };
+        return Ok((
+            Some(fallback_id.to_string()),
+            Some(fallback_name.to_string()),
+            unmatched_name,
+        ));
+    }
+
+    Ok((None, None, unmatched_name))
+}
+
+impl LocalWorkspaceStore {
+    fn preview_import_bytes(
+        &self,
+        bytes: &[u8],
+        file_hash: String,
+        source_path: Option<&Path>,
+        options: &QuestionImportOptions,
+    ) -> Result<QuestionImportPreview, WorkspaceError> {
+        let document = parse_question_document(bytes).map_err(WorkspaceError::InvalidInput)?;
+        let connection = self.active_database()?;
+        let subject_lookup = ActiveSubjectLookup::load(&connection)?;
+        let fallback_subject_id = options
+            .fallback_subject_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty());
+        if let Some(fallback_id) = fallback_subject_id {
+            if subject_lookup.name_for_id(fallback_id).is_none() {
+                return Err(WorkspaceError::InvalidInput(
+                    "O assunto padrão escolhido não existe neste espaço.".to_string(),
+                ));
+            }
+        }
+
+        let existing_hashes = load_question_hashes(&connection)?;
+        let mut seen_hashes = HashSet::new();
+        let mut seen_external_ids = HashSet::new();
+        let mut issues = Vec::new();
+        let mut items = Vec::new();
+        let mut unmatched_subjects = Vec::new();
+        let mut unmatched_subject_keys = HashSet::new();
+        let mut valid = 0_i64;
+        let mut duplicates = 0_i64;
+        let mut missing_answer_key = 0_i64;
+
+        for (position, item_result) in document.questions.iter().enumerate() {
+            let index = i64::try_from(position + 1).map_err(|_| {
+                WorkspaceError::InvalidInput("O lote de questões é grande demais.".to_string())
+            })?;
+            let item = match item_result {
+                Ok(item) => item,
+                Err(message) => {
+                    issues.push(QuestionImportIssue {
+                        index,
+                        kind: "invalid".to_string(),
+                        external_id: None,
+                        message: message.clone(),
+                    });
+                    if items.len() < MAX_PREVIEW_ITEMS {
+                        items.push(QuestionImportPreviewItem {
+                            index,
+                            status: "invalid".to_string(),
+                            question_type: None,
+                            statement_preview: String::new(),
+                            answer_key: None,
+                            subject_name: None,
+                            resolved_subject_name: None,
+                            board: None,
+                            exam_year: None,
+                            issue_message: Some(message.clone()),
+                        });
+                    }
+                    continue;
+                }
+            };
+            let external_id = item.external_id.clone();
+            let requested_subject_name = item
+                .subject_name
+                .as_deref()
+                .or(document.legacy_discipline.as_deref());
+            let preview_excerpt = statement_preview_excerpt(&item.statement_markdown);
+
+            if let Err(message) = duplicate_external_id(&mut seen_external_ids, external_id.clone())
+            {
+                issues.push(QuestionImportIssue {
+                    index,
+                    kind: "invalid".to_string(),
+                    external_id,
+                    message: message.clone(),
+                });
+                if items.len() < MAX_PREVIEW_ITEMS {
+                    items.push(QuestionImportPreviewItem {
+                        index,
+                        status: "invalid".to_string(),
+                        question_type: Some(item.question_type.clone()),
+                        statement_preview: preview_excerpt,
+                        answer_key: item.answer_key.clone(),
+                        subject_name: requested_subject_name.map(str::to_string),
+                        resolved_subject_name: None,
+                        board: item.board.clone(),
+                        exam_year: item.exam_year,
+                        issue_message: Some(message),
+                    });
+                }
+                continue;
+            }
+            let mut input = match transfer_item_to_input(item) {
+                Ok(input) => input,
+                Err(message) => {
+                    issues.push(QuestionImportIssue {
+                        index,
+                        kind: "invalid".to_string(),
+                        external_id,
+                        message: message.clone(),
+                    });
+                    if items.len() < MAX_PREVIEW_ITEMS {
+                        items.push(QuestionImportPreviewItem {
+                            index,
+                            status: "invalid".to_string(),
+                            question_type: Some(item.question_type.clone()),
+                            statement_preview: preview_excerpt,
+                            answer_key: item.answer_key.clone(),
+                            subject_name: requested_subject_name.map(str::to_string),
+                            resolved_subject_name: None,
+                            board: item.board.clone(),
+                            exam_year: item.exam_year,
+                            issue_message: Some(message),
+                        });
+                    }
+                    continue;
+                }
+            };
+
+            if input.answer_key.is_none() {
+                missing_answer_key += 1;
+                if options.require_answer_key {
+                    let message =
+                        "O gabarito é obrigatório para esta importação.".to_string();
+                    issues.push(QuestionImportIssue {
+                        index,
+                        kind: "invalid".to_string(),
+                        external_id,
+                        message: message.clone(),
+                    });
+                    if items.len() < MAX_PREVIEW_ITEMS {
+                        items.push(QuestionImportPreviewItem {
+                            index,
+                            status: "invalid".to_string(),
+                            question_type: Some(input.question_type.clone()),
+                            statement_preview: preview_excerpt,
+                            answer_key: None,
+                            subject_name: requested_subject_name.map(str::to_string),
+                            resolved_subject_name: None,
+                            board: input.board.clone(),
+                            exam_year: input.exam_year,
+                            issue_message: Some(message),
+                        });
+                    }
+                    continue;
+                }
+            }
+
+            let (resolved_subject_id, resolved_subject_name, unmatched_name) =
+                match resolve_item_subject(
+                    &subject_lookup,
+                    input.subject_id.as_deref(),
+                    requested_subject_name,
+                    fallback_subject_id,
+                ) {
+                    Ok(result) => result,
+                    Err(message) => {
+                        issues.push(QuestionImportIssue {
+                            index,
+                            kind: "invalid".to_string(),
+                            external_id,
+                            message: message.clone(),
+                        });
+                        if items.len() < MAX_PREVIEW_ITEMS {
+                            items.push(QuestionImportPreviewItem {
+                                index,
+                                status: "invalid".to_string(),
+                                question_type: Some(input.question_type.clone()),
+                                statement_preview: preview_excerpt,
+                                answer_key: input.answer_key.clone(),
+                                subject_name: requested_subject_name.map(str::to_string),
+                                resolved_subject_name: None,
+                                board: input.board.clone(),
+                                exam_year: input.exam_year,
+                                issue_message: Some(message),
+                            });
+                        }
+                        continue;
+                    }
+                };
+            input.subject_id = resolved_subject_id;
+            if let Some(unmatched) = unmatched_name {
+                let key = normalize_subject_match_key(&unmatched);
+                if unmatched_subject_keys.insert(key) {
+                    unmatched_subjects.push(unmatched);
+                }
+            }
+
+            if !item.attachment_ids.is_empty() {
+                let Some(path) = source_path else {
+                    let message = "Questões com anexos precisam ser importadas a partir de um arquivo JSON.".to_string();
+                    issues.push(QuestionImportIssue {
+                        index,
+                        kind: "invalid".to_string(),
+                        external_id,
+                        message: message.clone(),
+                    });
+                    if items.len() < MAX_PREVIEW_ITEMS {
+                        items.push(QuestionImportPreviewItem {
+                            index,
+                            status: "invalid".to_string(),
+                            question_type: Some(input.question_type.clone()),
+                            statement_preview: preview_excerpt,
+                            answer_key: input.answer_key.clone(),
+                            subject_name: requested_subject_name.map(str::to_string),
+                            resolved_subject_name,
+                            board: input.board.clone(),
+                            exam_year: input.exam_year,
+                            issue_message: Some(message),
+                        });
+                    }
+                    continue;
+                };
+                if let Err(message) = prepare_item_attachments(&document.attachments, item, path) {
+                    issues.push(QuestionImportIssue {
+                        index,
+                        kind: "invalid".to_string(),
+                        external_id,
+                        message: message.clone(),
+                    });
+                    if items.len() < MAX_PREVIEW_ITEMS {
+                        items.push(QuestionImportPreviewItem {
+                            index,
+                            status: "invalid".to_string(),
+                            question_type: Some(input.question_type.clone()),
+                            statement_preview: preview_excerpt,
+                            answer_key: input.answer_key.clone(),
+                            subject_name: requested_subject_name.map(str::to_string),
+                            resolved_subject_name,
+                            board: input.board.clone(),
+                            exam_year: input.exam_year,
+                            issue_message: Some(message),
+                        });
+                    }
+                    continue;
+                }
+            }
+
+            let content_hash =
+                question_content_hash(&input).map_err(WorkspaceError::Serialization)?;
+            if existing_hashes.contains(&content_hash) || !seen_hashes.insert(content_hash) {
+                duplicates += 1;
+                let message = "A questão já existe ou aparece repetida neste lote.".to_string();
+                issues.push(QuestionImportIssue {
+                    index,
+                    kind: "duplicate".to_string(),
+                    external_id,
+                    message: message.clone(),
+                });
+                if items.len() < MAX_PREVIEW_ITEMS {
+                    items.push(QuestionImportPreviewItem {
+                        index,
+                        status: "duplicate".to_string(),
+                        question_type: Some(input.question_type.clone()),
+                        statement_preview: preview_excerpt,
+                        answer_key: input.answer_key.clone(),
+                        subject_name: requested_subject_name.map(str::to_string),
+                        resolved_subject_name,
+                        board: input.board.clone(),
+                        exam_year: input.exam_year,
+                        issue_message: Some(message),
+                    });
+                }
+                continue;
+            }
+
+            valid += 1;
+            if items.len() < MAX_PREVIEW_ITEMS {
+                items.push(QuestionImportPreviewItem {
+                    index,
+                    status: "valid".to_string(),
+                    question_type: Some(input.question_type.clone()),
+                    statement_preview: preview_excerpt,
+                    answer_key: input.answer_key.clone(),
+                    subject_name: requested_subject_name.map(str::to_string),
+                    resolved_subject_name,
+                    board: input.board.clone(),
+                    exam_year: input.exam_year,
+                    issue_message: None,
+                });
+            }
+        }
+
+        let total = i64::try_from(document.questions.len()).map_err(|_| {
+            WorkspaceError::InvalidInput("O lote de questões é grande demais.".to_string())
+        })?;
+        if !unmatched_subjects.is_empty() && fallback_subject_id.is_none() {
+            issues.push(QuestionImportIssue {
+                index: 1,
+                kind: "warning".to_string(),
+                external_id: None,
+                message: format!(
+                    "Assunto(s) não encontrado(s) de forma única neste espaço: {}. Você pode escolher um assunto padrão abaixo ou importar sem vínculo.",
+                    unmatched_subjects.join(", ")
+                ),
+            });
+        }
+        let invalid = total - valid - duplicates;
+        Ok(QuestionImportPreview {
+            schema_version: document.schema_version,
+            total,
+            valid,
+            invalid,
+            duplicates,
+            missing_answer_key,
+            file_hash,
+            unmatched_subjects,
+            issues,
+            items,
+        })
+    }
+
+    fn import_questions_bytes(
+        &self,
+        bytes: &[u8],
+        source_path: Option<&Path>,
+        options: &QuestionImportOptions,
+    ) -> Result<QuestionImportResult, WorkspaceError> {
+        let document = parse_question_document(bytes).map_err(WorkspaceError::InvalidInput)?;
+        let mut connection = self.active_database()?;
+        let subject_lookup = ActiveSubjectLookup::load(&connection)?;
+        let fallback_subject_id = options
+            .fallback_subject_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty());
+        if let Some(fallback_id) = fallback_subject_id {
+            if subject_lookup.name_for_id(fallback_id).is_none() {
+                return Err(WorkspaceError::InvalidInput(
+                    "O assunto padrão escolhido não existe neste espaço.".to_string(),
+                ));
+            }
+        }
+
+        let existing_hashes = load_question_hashes(&connection)?;
+        let mut seen_hashes = HashSet::new();
+        let mut seen_external_ids = HashSet::new();
+        let mut candidates = Vec::new();
+        let mut skipped_invalid = 0_i64;
+        let mut skipped_duplicates = 0_i64;
+
+        for item_result in &document.questions {
+            let item = match item_result {
+                Ok(item) => item,
+                Err(_) => {
+                    skipped_invalid += 1;
+                    continue;
+                }
+            };
+            if duplicate_external_id(&mut seen_external_ids, item.external_id.clone()).is_err() {
+                skipped_invalid += 1;
+                continue;
+            }
+            let mut input = match transfer_item_to_input(item) {
+                Ok(input) => input,
+                Err(_) => {
+                    skipped_invalid += 1;
+                    continue;
+                }
+            };
+            if options.require_answer_key && input.answer_key.is_none() {
+                skipped_invalid += 1;
+                continue;
+            }
+            let requested_subject_name = item
+                .subject_name
+                .as_deref()
+                .or(document.legacy_discipline.as_deref());
+            let Ok((resolved_subject_id, _, _)) = resolve_item_subject(
+                &subject_lookup,
+                input.subject_id.as_deref(),
+                requested_subject_name,
+                fallback_subject_id,
+            ) else {
+                skipped_invalid += 1;
+                continue;
+            };
+            input.subject_id = resolved_subject_id;
+
+            let attachments = if item.attachment_ids.is_empty() {
+                Vec::new()
+            } else {
+                let Some(path) = source_path else {
+                    skipped_invalid += 1;
+                    continue;
+                };
+                match prepare_item_attachments(&document.attachments, item, path) {
+                    Ok(attachments) => attachments,
+                    Err(_) => {
+                        skipped_invalid += 1;
+                        continue;
+                    }
+                }
+            };
+
+            let content_hash =
+                question_content_hash(&input).map_err(WorkspaceError::Serialization)?;
+            if existing_hashes.contains(&content_hash) || !seen_hashes.insert(content_hash) {
+                skipped_duplicates += 1;
+                continue;
+            }
+            candidates.push(ImportCandidate { input, attachments });
+        }
+
+        let workspace = self
+            .active_workspace()?
+            .ok_or(WorkspaceError::NoActiveWorkspace)?;
+        let written_blobs = publish_import_attachments(&workspace.path, &candidates)?;
+        let commit_result: Result<(usize, i64), WorkspaceError> = (|| {
+            let transaction = connection
+                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                .map_err(|error| map_database_error("iniciar importação de questões", error))?;
+            let mut imported_count = 0usize;
+            let mut tx_skipped_duplicates = 0i64;
+            for candidate in &candidates {
+                let content_hash = question_content_hash(&candidate.input)
+                    .map_err(WorkspaceError::Serialization)?;
+                let already_exists: Option<i64> = transaction
+                    .query_row(
+                        "SELECT 1 FROM questions WHERE content_hash = ?1 LIMIT 1",
+                        params![content_hash.as_str()],
+                        |row| row.get(0),
+                    )
+                    .optional()
+                    .map_err(|error| map_database_error("verificar questão duplicada", error))?;
+                if already_exists.is_some() {
+                    tx_skipped_duplicates += 1;
+                    continue;
+                }
+                let question_id = insert_question(&transaction, &candidate.input)?;
+                insert_question_attachments(&transaction, &question_id, &candidate.attachments)?;
+                imported_count += 1;
+            }
+            transaction
+                .commit()
+                .map_err(|error| map_database_error("confirmar importação de questões", error))?;
+            Ok((imported_count, tx_skipped_duplicates))
+        })();
+        let (imported_count, tx_skipped_duplicates) = match commit_result {
+            Ok(counts) => counts,
+            Err(error) => {
+                for blob_path in written_blobs {
+                    let _ = fs::remove_file(blob_path);
+                }
+                return Err(error);
+            }
+        };
+
+        Ok(QuestionImportResult {
+            imported: i64::try_from(imported_count).map_err(|_| {
+                WorkspaceError::InvalidInput("O lote de questões é grande demais.".to_string())
+            })?,
+            skipped_invalid,
+            skipped_duplicates: skipped_duplicates + tx_skipped_duplicates,
+        })
+    }
 }
 
 #[cfg(test)]
@@ -2630,6 +2978,7 @@ mod tests {
                 role: None,
                 exam_year: Some(2026),
                 subject_id: Some(subject.id),
+                subject_name: None,
                 attachment_ids: vec!["image-1".to_string()],
             }],
         };
@@ -2641,7 +2990,7 @@ mod tests {
         .expect("o JSON deve ser gravado");
 
         let preview = store
-            .preview_import(&json_path)
+            .preview_import(&json_path, &QuestionImportOptions::default())
             .expect("a prévia deve validar o lote");
         assert_eq!(preview.total, 1);
         assert_eq!(preview.valid, 1);
@@ -2649,7 +2998,11 @@ mod tests {
         assert_eq!(preview.duplicates, 0);
 
         let imported = store
-            .import_questions(&json_path, &preview.file_hash)
+            .import_questions(
+                &json_path,
+                &preview.file_hash,
+                &QuestionImportOptions::default(),
+            )
             .expect("o lote deve ser importado");
         assert_eq!(imported.imported, 1);
         assert_eq!(imported.skipped_duplicates, 0);
@@ -2680,7 +3033,7 @@ mod tests {
             .ends_with(&attachment_hash));
 
         let duplicate_preview = store
-            .preview_import(&json_path)
+            .preview_import(&json_path, &QuestionImportOptions::default())
             .expect("a prévia repetida deve funcionar");
         assert_eq!(duplicate_preview.valid, 0);
         assert_eq!(duplicate_preview.duplicates, 1);
@@ -2707,5 +3060,128 @@ mod tests {
                 .parent()
                 .expect("a exportação deve estar em uma pasta"),
         );
+    }
+
+    #[test]
+    fn imports_pasted_ai_json_with_required_answer_key_and_subject_matching() {
+        let workspace_path =
+            std::env::temp_dir().join(format!("cursoucon-qtext-ws-{}", Uuid::new_v4()));
+        let app_data_dir =
+            std::env::temp_dir().join(format!("cursoucon-qtext-app-{}", Uuid::new_v4()));
+        let store = LocalWorkspaceStore::new(app_data_dir.clone());
+        store
+            .create_workspace(&workspace_path, "Espaço JSON IA")
+            .expect("o espaço deve ser criado");
+        let preparation = store
+            .create_preparation(&CreatePreparationInput {
+                title: "Concurso Teste".to_string(),
+                board: Some("Cebraspe".to_string()),
+                exam_date: None,
+            })
+            .expect("a preparação deve ser criada");
+        let portugues = store
+            .create_subject(&CreateSubjectInput {
+                preparation_id: preparation.id.clone(),
+                parent_id: None,
+                name: "Língua Portuguesa".to_string(),
+                weight: 1.0,
+            })
+            .expect("assunto Português deve ser criado");
+        let fallback_subject = store
+            .create_subject(&CreateSubjectInput {
+                preparation_id: preparation.id,
+                parent_id: None,
+                name: "Conhecimentos Gerais".to_string(),
+                weight: 1.0,
+            })
+            .expect("assunto padrão deve ser criado");
+
+        let pasted_json = r#"```json
+{
+  "banca": "Cebraspe",
+  "orgao": "PF",
+  "ano": 2025,
+  "questoes": [
+    {
+      "numero": 1,
+      "tipo": "certo_errado",
+      "assunto": "Lingua Portuguesa",
+      "enunciado": "A crase é obrigatória antes de verbos no infinitivo.",
+      "gabarito": "Errado",
+      "comentario": "Não se usa crase antes de verbos."
+    },
+    {
+      "numero": 2,
+      "tipo": "multipla_escolha",
+      "assunto": "Direito Inexistente",
+      "enunciado": "Qual o prazo constitucional?",
+      "alternativas": { "A": "5 dias", "B": "10 dias", "C": "15 dias" },
+      "gabarito": "B"
+    },
+    {
+      "numero": 3,
+      "tipo": "certo_errado",
+      "assunto": "Língua Portuguesa",
+      "enunciado": "Questão sem gabarito deve ser rejeitada quando exigido."
+    }
+  ]
+}
+```"#;
+
+        let options = QuestionImportOptions {
+            require_answer_key: true,
+            fallback_subject_id: Some(fallback_subject.id.clone()),
+        };
+        let preview = store
+            .preview_import_text(pasted_json, &options)
+            .expect("a prévia do texto JSON deve funcionar");
+        assert_eq!(preview.total, 3);
+        assert_eq!(preview.valid, 2);
+        assert_eq!(preview.invalid, 1);
+        assert_eq!(preview.missing_answer_key, 1);
+        assert_eq!(preview.unmatched_subjects, vec!["Direito Inexistente"]);
+        assert_eq!(preview.items.len(), 3);
+        assert_eq!(
+            preview.items[0].resolved_subject_name.as_deref(),
+            Some("Língua Portuguesa")
+        );
+        assert_eq!(
+            preview.items[1].resolved_subject_name.as_deref(),
+            Some("Conhecimentos Gerais")
+        );
+        assert_eq!(preview.items[2].status, "invalid");
+
+        let imported = store
+            .import_questions_text(pasted_json, &preview.file_hash, &options)
+            .expect("a importação do texto JSON deve funcionar");
+        assert_eq!(imported.imported, 2);
+        assert_eq!(imported.skipped_invalid, 1);
+
+        let all_questions = store
+            .list_questions(&ListQuestionsInput {
+                subject_id: None,
+                question_type: None,
+                status: Some("active".to_string()),
+                board: None,
+                exam_year: None,
+                attempt_status: None,
+                notebook_id: None,
+                search_text: None,
+                limit: 50,
+                offset: 0,
+            })
+            .expect("questões importadas devem existir no banco");
+        assert_eq!(all_questions.len(), 2);
+        assert!(all_questions
+            .iter()
+            .any(|q| q.subject_id.as_deref() == Some(portugues.id.as_str())
+                && q.answer_key.as_deref() == Some("false")));
+        assert!(all_questions
+            .iter()
+            .any(|q| q.subject_id.as_deref() == Some(fallback_subject.id.as_str())
+                && q.answer_key.as_deref() == Some("B")));
+
+        let _ = fs::remove_dir_all(workspace_path);
+        let _ = fs::remove_dir_all(app_data_dir);
     }
 }

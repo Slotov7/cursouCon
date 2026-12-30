@@ -121,6 +121,7 @@ import {
   type ReviseQuestionResult,
   type SetQuestionContestRelationRequest,
   type QuestionExportResult,
+  type QuestionImportOptions,
   type QuestionImportPreview,
   type QuestionImportResult,
   type QuestionNotebookEntry,
@@ -1857,12 +1858,19 @@ export async function pickQuestionImportFile(): Promise<string | null> {
   return typeof selected === "string" ? selected : null;
 }
 
-export async function previewQuestionImport(sourcePath: string): Promise<QuestionImportPreview> {
+export async function previewQuestionImport(
+  sourcePath: string,
+  options: QuestionImportOptions = {},
+): Promise<QuestionImportPreview> {
   if (!isTauri()) {
     throw new Error("A prévia de JSON está disponível no aplicativo desktop.");
   }
   const response = await invoke<unknown>("preview_question_import", {
-    request: { sourcePath },
+    request: {
+      sourcePath,
+      requireAnswerKey: options.requireAnswerKey ?? false,
+      fallbackSubjectId: options.fallbackSubjectId ?? null,
+    },
   });
   return parseQuestionImportPreview(response);
 }
@@ -1870,12 +1878,54 @@ export async function previewQuestionImport(sourcePath: string): Promise<Questio
 export async function importQuestions(
   sourcePath: string,
   expectedFileHash: string,
+  options: QuestionImportOptions = {},
 ): Promise<QuestionImportResult> {
   if (!isTauri()) {
     throw new Error("A importação JSON está disponível no aplicativo desktop.");
   }
   const response = await invoke<unknown>("import_questions", {
-    request: { sourcePath, expectedFileHash },
+    request: {
+      sourcePath,
+      expectedFileHash,
+      requireAnswerKey: options.requireAnswerKey ?? false,
+      fallbackSubjectId: options.fallbackSubjectId ?? null,
+    },
+  });
+  return parseQuestionImportResult(response);
+}
+
+export async function previewQuestionImportText(
+  jsonText: string,
+  options: QuestionImportOptions = {},
+): Promise<QuestionImportPreview> {
+  if (!isTauri()) {
+    throw new Error("A prévia de JSON está disponível no aplicativo desktop.");
+  }
+  const response = await invoke<unknown>("preview_question_import_text", {
+    request: {
+      jsonText,
+      requireAnswerKey: options.requireAnswerKey ?? false,
+      fallbackSubjectId: options.fallbackSubjectId ?? null,
+    },
+  });
+  return parseQuestionImportPreview(response);
+}
+
+export async function importQuestionsText(
+  jsonText: string,
+  expectedFileHash: string,
+  options: QuestionImportOptions = {},
+): Promise<QuestionImportResult> {
+  if (!isTauri()) {
+    throw new Error("A importação JSON está disponível no aplicativo desktop.");
+  }
+  const response = await invoke<unknown>("import_questions_text", {
+    request: {
+      jsonText,
+      expectedFileHash,
+      requireAnswerKey: options.requireAnswerKey ?? false,
+      fallbackSubjectId: options.fallbackSubjectId ?? null,
+    },
   });
   return parseQuestionImportResult(response);
 }
