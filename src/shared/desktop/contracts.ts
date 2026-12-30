@@ -791,11 +791,29 @@ export type SetQuestionNotebookRequest = {
   observation: string | null;
 };
 
+export type QuestionImportOptions = {
+  requireAnswerKey?: boolean;
+  fallbackSubjectId?: string | null;
+};
+
 export type QuestionImportIssue = {
   index: number;
   kind: "invalid" | "duplicate" | "warning";
   externalId: string | null;
   message: string;
+};
+
+export type QuestionImportPreviewItem = {
+  index: number;
+  status: "valid" | "duplicate" | "invalid";
+  questionType: string | null;
+  statementPreview: string;
+  answerKey: string | null;
+  subjectName: string | null;
+  resolvedSubjectName: string | null;
+  board: string | null;
+  examYear: number | null;
+  issueMessage: string | null;
 };
 
 export type QuestionImportPreview = {
@@ -804,8 +822,11 @@ export type QuestionImportPreview = {
   valid: number;
   invalid: number;
   duplicates: number;
+  missingAnswerKey: number;
   fileHash: string;
+  unmatchedSubjects: string[];
   issues: QuestionImportIssue[];
+  items: QuestionImportPreviewItem[];
 };
 
 export type QuestionImportResult = {
@@ -2500,6 +2521,39 @@ function parseQuestionImportIssue(value: unknown): QuestionImportIssue {
   };
 }
 
+function parseQuestionImportPreviewItem(value: unknown): QuestionImportPreviewItem {
+  if (
+    !isRecord(value) ||
+    typeof value.index !== "number" ||
+    !Number.isInteger(value.index) ||
+    value.index < 1 ||
+    (value.status !== "valid" && value.status !== "duplicate" && value.status !== "invalid") ||
+    typeof value.statementPreview !== "string"
+  ) {
+    throw new Error("O núcleo local devolveu um item de prévia de importação inválido.");
+  }
+  const examYear =
+    value.examYear === null || value.examYear === undefined
+      ? null
+      : typeof value.examYear === "number" && Number.isInteger(value.examYear)
+        ? value.examYear
+        : (() => {
+            throw new Error("O núcleo local devolveu um ano de prova inválido na prévia.");
+          })();
+  return {
+    index: value.index,
+    status: value.status,
+    questionType: parseOptionalString(value.questionType, "o tipo da questão"),
+    statementPreview: value.statementPreview,
+    answerKey: parseOptionalString(value.answerKey, "o gabarito"),
+    subjectName: parseOptionalString(value.subjectName, "o assunto do JSON"),
+    resolvedSubjectName: parseOptionalString(value.resolvedSubjectName, "o assunto vinculado"),
+    board: parseOptionalString(value.board, "a banca"),
+    examYear,
+    issueMessage: parseOptionalString(value.issueMessage, "a mensagem da prévia"),
+  };
+}
+
 export function parseQuestionImportPreview(value: unknown): QuestionImportPreview {
   if (
     !isRecord(value) ||
@@ -2517,8 +2571,14 @@ export function parseQuestionImportPreview(value: unknown): QuestionImportPrevie
     typeof value.duplicates !== "number" ||
     !Number.isInteger(value.duplicates) ||
     value.duplicates < 0 ||
+    typeof value.missingAnswerKey !== "number" ||
+    !Number.isInteger(value.missingAnswerKey) ||
+    value.missingAnswerKey < 0 ||
     typeof value.fileHash !== "string" ||
-    !Array.isArray(value.issues)
+    !Array.isArray(value.unmatchedSubjects) ||
+    !value.unmatchedSubjects.every((item) => typeof item === "string") ||
+    !Array.isArray(value.issues) ||
+    !Array.isArray(value.items)
   ) {
     throw new Error("O núcleo local devolveu uma prévia de importação inválida.");
   }
@@ -2528,8 +2588,11 @@ export function parseQuestionImportPreview(value: unknown): QuestionImportPrevie
     valid: value.valid,
     invalid: value.invalid,
     duplicates: value.duplicates,
+    missingAnswerKey: value.missingAnswerKey,
     fileHash: value.fileHash,
+    unmatchedSubjects: value.unmatchedSubjects,
     issues: value.issues.map(parseQuestionImportIssue),
+    items: value.items.map(parseQuestionImportPreviewItem),
   };
 }
 

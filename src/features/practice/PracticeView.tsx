@@ -11,9 +11,6 @@ import {
   getNotebooks,
   getQuestionAttachmentSources,
   getQuestions,
-  importQuestions,
-  pickQuestionImportFile,
-  previewQuestionImport,
   reviseQuestion,
   setQuestionContestRelation,
   setNotebookEntry,
@@ -26,7 +23,6 @@ import type {
   QuestionConfidence,
   ManualContestSummary,
   QuestionExportResult,
-  QuestionImportPreview,
   QuestionImportResult,
   QuestionNotebookEntry,
   QuestionNotebookReason,
@@ -40,6 +36,7 @@ import type {
   StudyPlan,
 } from "../../shared/desktop/contracts";
 import { MarkdownContent } from "../../shared/ui/MarkdownContent";
+import { JsonQuestionImportModal } from "./JsonQuestionImportModal";
 import { PdfQuestionImport } from "./PdfQuestionImport";
 import {
   buttonOutlineLightClass,
@@ -126,9 +123,6 @@ export function PracticeView({ plan, refreshKey, timezone = "system", openErrorN
   const [isEditorOpen, setIsEditorOpen] = useState(false);
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [isPdfImportOpen, setIsPdfImportOpen] = useState(false);
-  const [importFilePath, setImportFilePath] = useState<string | null>(null);
-  const [importPreview, setImportPreview] = useState<QuestionImportPreview | null>(null);
-  const [isImporting, setIsImporting] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
 
   const [isLoading, setIsLoading] = useState(false);
@@ -544,42 +538,19 @@ export function PracticeView({ plan, refreshKey, timezone = "system", openErrorN
     }
   };
 
-  const handleStartImport = async () => {
+  const handleStartImport = () => {
     setError(null);
     setMessage(null);
-    try {
-      const picked = await pickQuestionImportFile();
-      if (!picked) return; // User cancelled
-      setImportFilePath(picked);
-      const preview = await previewQuestionImport(picked);
-      setImportPreview(preview);
-      setIsImportModalOpen(true);
-    } catch (err: unknown) {
-      setError(getDesktopErrorMessage(err));
-    }
+    setIsPdfImportOpen(false);
+    setIsImportModalOpen(true);
   };
 
-  const handleConfirmImport = async () => {
-    if (!importFilePath || !importPreview) return;
-    setIsImporting(true);
-    setError(null);
-    try {
-      const res: QuestionImportResult = await importQuestions(
-        importFilePath,
-        importPreview.fileHash
-      );
-      setIsImportModalOpen(false);
-      setImportFilePath(null);
-      setImportPreview(null);
-      setMessage(
-        `${res.imported} questões salvas em Questões. ${res.skippedDuplicates} duplicadas foram ignoradas e ${res.skippedInvalid} inválidas não foram importadas.`
-      );
-      loadQuestions();
-    } catch (err: unknown) {
-      setError(getDesktopErrorMessage(err));
-    } finally {
-      setIsImporting(false);
-    }
+  const handleJsonImported = (res: QuestionImportResult) => {
+    setIsImportModalOpen(false);
+    setMessage(
+      `${res.imported} questão(ões) salvas em Questões. ${res.skippedDuplicates} duplicada(s) ignorada(s) e ${res.skippedInvalid} inválida(s) não importada(s).`
+    );
+    loadQuestions(0);
   };
 
   const handleExport = async () => {
@@ -634,8 +605,8 @@ export function PracticeView({ plan, refreshKey, timezone = "system", openErrorN
                 {questions.length === 0 ? "Importar questões" : "Importar ou exportar"}
               </summary>
               <div className="absolute left-0 top-full z-20 mt-2 grid min-w-56 gap-1 rounded-xl border border-line bg-card p-2 text-ink shadow-xl">
-                <button type="button" onClick={handleStartImport} className="rounded-lg px-3 py-2 text-left text-xs font-semibold hover:bg-paper">Importar arquivo JSON</button>
-                <button type="button" onClick={() => setIsPdfImportOpen((open) => !open)} className="rounded-lg px-3 py-2 text-left text-xs font-semibold hover:bg-paper">Importar questões de PDF</button>
+                <button type="button" onClick={handleStartImport} className="rounded-lg px-3 py-2 text-left text-xs font-semibold hover:bg-paper">Importar JSON (colar ou arquivo)</button>
+                <button type="button" onClick={() => { setIsImportModalOpen(false); setIsPdfImportOpen((open) => !open); }} className="rounded-lg px-3 py-2 text-left text-xs font-semibold hover:bg-paper">Importar questões de PDF</button>
                 {questions.length > 0 && <button type="button" onClick={handleExport} disabled={isExporting} className="rounded-lg px-3 py-2 text-left text-xs font-semibold hover:bg-paper disabled:opacity-50">{isExporting ? "Exportando..." : "Exportar questões (JSON)"}</button>}
               </div>
             </details>
@@ -672,92 +643,12 @@ export function PracticeView({ plan, refreshKey, timezone = "system", openErrorN
       )}
 
       {/* Import JSON Modal */}
-      {isImportModalOpen && importPreview && (
-        <div className="glass-card rounded-2xl p-6 shadow-xl ring-1 ring-black/5 dark:ring-white/10 animate-fade-in border border-blue-500/30">
-          <div className="flex items-center justify-between border-b border-line pb-3 mb-4">
-            <div>
-              <Eyebrow>Importação de Questões</Eyebrow>
-              <h3 className="font-heading text-lg font-bold text-ink">Prévia do Arquivo JSON</h3>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                setIsImportModalOpen(false);
-                setImportPreview(null);
-                setImportFilePath(null);
-              }}
-              className="text-xs text-muted hover:text-ink font-semibold"
-            >
-              ✕ Fechar
-            </button>
-          </div>
-
-          <div className="grid gap-4">
-            <p className="text-xs text-muted break-all">
-              <strong>Arquivo selecionado:</strong> {importFilePath}
-            </p>
-
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <div className="rounded-xl border border-line bg-paper p-3 text-center">
-                <span className="text-[11px] font-semibold text-muted">Total Detectado</span>
-                <p className="text-xl font-bold font-mono text-ink mt-0.5">{importPreview.total}</p>
-              </div>
-              <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-center">
-                <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">Válidas para Importar</span>
-                <p className="text-xl font-bold font-mono text-emerald-700 dark:text-emerald-300 mt-0.5">{importPreview.valid}</p>
-              </div>
-              <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-center">
-                <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">Duplicadas</span>
-                <p className="text-xl font-bold font-mono text-amber-700 dark:text-amber-300 mt-0.5">{importPreview.duplicates}</p>
-              </div>
-              <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-center">
-                <span className="text-[11px] font-semibold text-red-700 dark:text-red-300">Inválidas</span>
-                <p className="text-xl font-bold font-mono text-red-700 dark:text-red-300 mt-0.5">{importPreview.invalid}</p>
-              </div>
-            </div>
-
-            {importPreview.issues.length > 0 && (
-              <div className="rounded-xl border border-amber-500/20 bg-amber-500/5 p-3.5 text-xs text-ink max-h-36 overflow-y-auto">
-                <p className="font-bold text-amber-600 mb-1.5">Problemas encontrados na análise prévia:</p>
-                <ul className="list-disc pl-4 space-y-1 text-muted">
-                  {importPreview.issues.slice(0, 10).map((issue, idx) => (
-                    <li key={idx}>
-                      Item {issue.index}: {issue.message}
-                    </li>
-                  ))}
-                  {importPreview.issues.length > 10 && (
-                    <li className="font-semibold text-amber-600">
-                      ... e mais {importPreview.issues.length - 10} apontamentos.
-                    </li>
-                  )}
-                </ul>
-              </div>
-            )}
-
-            <div className="flex justify-end gap-2 pt-3 border-t border-line">
-              <button
-                type="button"
-                onClick={() => {
-                  setIsImportModalOpen(false);
-                  setImportPreview(null);
-                  setImportFilePath(null);
-                }}
-                className={buttonQuietClass}
-                disabled={isImporting}
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirmImport}
-                disabled={isImporting || importPreview.valid === 0}
-                className={buttonPrimaryClass}
-              >
-                {isImporting ? "Importando..." : `Confirmar Importação (${importPreview.valid} questões)`}
-              </button>
-            </div>
-          </div>
-        </div>
+      {isImportModalOpen && (
+        <JsonQuestionImportModal
+          plan={plan}
+          onImported={handleJsonImported}
+          onClose={() => setIsImportModalOpen(false)}
+        />
       )}
 
       {isNotebookEditorOpen && (
