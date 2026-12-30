@@ -9,7 +9,7 @@ use crate::domain::question::{
     ReviseQuestionResult, SetQuestionContestRelationInput, SetQuestionNotebookInput,
 };
 use crate::domain::question_transfer::{
-    QuestionExportResult, QuestionImportPreview, QuestionImportResult,
+    QuestionExportResult, QuestionImportOptions, QuestionImportPreview, QuestionImportResult,
 };
 use serde::Deserialize;
 use std::path::PathBuf;
@@ -172,6 +172,10 @@ pub struct SetQuestionNotebookRequest {
 #[serde(rename_all = "camelCase")]
 pub struct QuestionImportFileRequest {
     pub source_path: String,
+    #[serde(default)]
+    pub require_answer_key: bool,
+    #[serde(default)]
+    pub fallback_subject_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -179,6 +183,31 @@ pub struct QuestionImportFileRequest {
 pub struct ImportQuestionsRequest {
     pub source_path: String,
     pub expected_file_hash: String,
+    #[serde(default)]
+    pub require_answer_key: bool,
+    #[serde(default)]
+    pub fallback_subject_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuestionImportTextRequest {
+    pub json_text: String,
+    #[serde(default)]
+    pub require_answer_key: bool,
+    #[serde(default)]
+    pub fallback_subject_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportQuestionsTextRequest {
+    pub json_text: String,
+    pub expected_file_hash: String,
+    #[serde(default)]
+    pub require_answer_key: bool,
+    #[serde(default)]
+    pub fallback_subject_id: Option<String>,
 }
 
 #[tauri::command]
@@ -400,9 +429,13 @@ pub async fn preview_question_import(
 ) -> Result<QuestionImportPreview, CommandError> {
     let store = local_workspace_store(&app)?;
     let source_path = PathBuf::from(request.source_path);
+    let options = QuestionImportOptions {
+        require_answer_key: request.require_answer_key,
+        fallback_subject_id: request.fallback_subject_id,
+    };
     tauri::async_runtime::spawn_blocking(move || {
         QuestionService::new(store)
-            .preview_import(&source_path)
+            .preview_import(&source_path, options)
             .map_err(CommandError::from)
     })
     .await
@@ -422,9 +455,13 @@ pub async fn import_questions(
     let store = local_workspace_store(&app)?;
     let source_path = PathBuf::from(request.source_path);
     let expected_file_hash = request.expected_file_hash;
+    let options = QuestionImportOptions {
+        require_answer_key: request.require_answer_key,
+        fallback_subject_id: request.fallback_subject_id,
+    };
     tauri::async_runtime::spawn_blocking(move || {
         QuestionService::new(store)
-            .import_questions(&source_path, &expected_file_hash)
+            .import_questions(&source_path, &expected_file_hash, options)
             .map_err(CommandError::from)
     })
     .await
@@ -432,6 +469,57 @@ pub async fn import_questions(
         CommandError::new(
             "question_import_task_error",
             format!("Falha interna ao importar questões: {error}"),
+        )
+    })?
+}
+
+#[tauri::command]
+pub async fn preview_question_import_text(
+    app: AppHandle,
+    request: QuestionImportTextRequest,
+) -> Result<QuestionImportPreview, CommandError> {
+    let store = local_workspace_store(&app)?;
+    let json_text = request.json_text;
+    let options = QuestionImportOptions {
+        require_answer_key: request.require_answer_key,
+        fallback_subject_id: request.fallback_subject_id,
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        QuestionService::new(store)
+            .preview_import_text(&json_text, options)
+            .map_err(CommandError::from)
+    })
+    .await
+    .map_err(|error| {
+        CommandError::new(
+            "question_import_task_error",
+            format!("Falha interna ao pré-visualizar JSON colado: {error}"),
+        )
+    })?
+}
+
+#[tauri::command]
+pub async fn import_questions_text(
+    app: AppHandle,
+    request: ImportQuestionsTextRequest,
+) -> Result<QuestionImportResult, CommandError> {
+    let store = local_workspace_store(&app)?;
+    let json_text = request.json_text;
+    let expected_file_hash = request.expected_file_hash;
+    let options = QuestionImportOptions {
+        require_answer_key: request.require_answer_key,
+        fallback_subject_id: request.fallback_subject_id,
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        QuestionService::new(store)
+            .import_questions_text(&json_text, &expected_file_hash, options)
+            .map_err(CommandError::from)
+    })
+    .await
+    .map_err(|error| {
+        CommandError::new(
+            "question_import_task_error",
+            format!("Falha interna ao importar JSON colado: {error}"),
         )
     })?
 }
