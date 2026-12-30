@@ -99,6 +99,7 @@ export function PlanView({
   // Subject form state
   const [subjectName, setSubjectName] = useState("");
   const [subjectParentId, setSubjectParentId] = useState("");
+  const [expandedSubjectId, setExpandedSubjectId] = useState<string | null>(null);
   const [editingSubjectId, setEditingSubjectId] = useState<string | null>(null);
   const [editingSubjectName, setEditingSubjectName] = useState("");
   const [editingParentId, setEditingParentId] = useState("");
@@ -563,7 +564,7 @@ export function PlanView({
       {primaryMessage && <p className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-700 dark:text-emerald-300" role="status">{primaryMessage}</p>}
 
       {/* 1. Hero Header Banner */}
-      <section className="glass-hero relative overflow-hidden rounded-3xl p-6 text-white shadow-xl lg:p-8 border border-white/12">
+      <section className="glass-hero relative z-20 rounded-3xl p-6 text-white shadow-xl lg:p-8 border border-white/12">
         <div className="relative z-10 grid gap-4 max-w-3xl">
           <div className="flex flex-wrap items-center gap-3">
             <span className="rounded-full bg-blue-500/20 border border-blue-400/30 px-3 py-1 text-xs font-bold uppercase tracking-wider text-blue-300 backdrop-blur-xs">
@@ -627,9 +628,9 @@ export function PlanView({
             >
               + Agendar estudo
             </button>}
-            <details className="relative">
+            <details className="relative z-30">
               <summary className={`${buttonOutlineLightClass} cursor-pointer list-none`}>Gerenciar preparações</summary>
-              <div className="absolute left-0 top-full z-20 mt-2 grid min-w-56 gap-1 rounded-xl border border-line bg-card p-2 text-ink shadow-xl">
+              <div className="absolute left-0 top-full z-30 mt-2 grid min-w-56 gap-1 rounded-xl border border-line bg-card p-2 text-ink shadow-xl">
                 <button type="button" onClick={() => {
                   setFormError(null);
                   setMakePrimary(!selectedPreparation);
@@ -1258,119 +1259,182 @@ export function PlanView({
             <p className="text-sm text-muted">Nenhuma disciplina cadastrada ainda. Use “+ Nova Disciplina” acima ou extraia a estrutura do edital.</p>
           </div>
         ) : (
-          <div className="grid gap-3">
-            {orderedSubjects.map(({ subject: subj, depth }) => (
-              <div
-                key={subj.id}
-                className="flex flex-col justify-between rounded-2xl border border-line bg-card p-5 shadow-xs transition-all hover:border-blue-500/40"
-                style={{ marginLeft: `${Math.min(depth, 3) * 12}px` }}
-              >
-                <div>
-                  {/* Header info */}
-                  <div className="flex items-start justify-between gap-3 border-b border-line pb-3">
-                    <div>
-                       <h4 className="font-heading text-lg font-bold text-ink mt-0.5">{subj.name}</h4>
-                       {subj.parentId && (
-                         <p className="mt-1 text-[11px] text-muted">
-                           Dentro de {subjects.find((item) => item.id === subj.parentId)?.name ?? "assunto anterior"}
-                         </p>
-                       )}
-                    </div>
-
-                    <div className="grid text-right">
-                      <span className="font-heading text-base font-extrabold text-blue-600">
+          <div className="grid gap-1.5">
+            {orderedSubjects.map(({ subject: subj, depth }) => {
+              const isExpanded = expandedSubjectId === subj.id;
+              const parentName = subj.parentId
+                ? subjects.find((item) => item.id === subj.parentId)?.name ?? null
+                : null;
+              const statusBadge =
+                subj.studyStatus === "theory_completed"
+                  ? { label: "Concluída", cls: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300" }
+                  : subj.studyStatus === "in_progress"
+                    ? { label: "Em andamento", cls: "bg-amber-500/15 text-amber-700 dark:text-amber-300" }
+                    : null;
+              return (
+                <div
+                  key={subj.id}
+                  className="rounded-xl border border-line bg-card px-3.5 py-2.5 shadow-xs transition-all hover:border-blue-500/40"
+                  style={{ marginLeft: `${Math.min(depth, 3) * 14}px` }}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                      <h4 className="truncate font-heading text-sm font-bold text-ink">{subj.name}</h4>
+                      <span className="shrink-0 rounded-full border border-line bg-paper px-2 py-0.5 text-[10px] font-semibold text-muted">
                         {subj.parentId ? "Subassunto" : "Disciplina"}
                       </span>
+                      {statusBadge && (
+                        <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${statusBadge.cls}`}>
+                          {statusBadge.label}
+                        </span>
+                      )}
+                      {parentName && (
+                        <span className="truncate text-[11px] text-muted">· em {parentName}</span>
+                      )}
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTaskSubjectId(subj.id);
+                          setTaskTitle(`Estudo focado de ${subj.name}`);
+                          setActiveModal("task");
+                        }}
+                        className={`${buttonPrimaryClass} min-h-8 px-3 py-1 text-xs`}
+                      >
+                        Agendar
+                      </button>
+                      <button
+                        type="button"
+                        aria-expanded={isExpanded}
+                        onClick={() => {
+                          if (isExpanded) {
+                            setExpandedSubjectId(null);
+                            if (editingSubjectId === subj.id) setEditingSubjectId(null);
+                          } else {
+                            setExpandedSubjectId(subj.id);
+                          }
+                        }}
+                        className={`${buttonSecondaryClass} min-h-8 px-2.5 py-1 text-xs`}
+                      >
+                        {isExpanded ? "Fechar" : "Editar"}
+                      </button>
                     </div>
                   </div>
 
-                  <details className="mt-4 rounded-xl border border-line bg-paper/60 px-4 py-3">
-                  <summary className="cursor-pointer text-xs font-semibold text-muted">Editar disciplina e progresso</summary>
-                  <div className="mt-3 rounded-xl border border-dashed border-line bg-paper p-4">
-                    <label className={fieldClass}>
-                      Estado do estudo
-                      <select
-                        className={selectClass}
-                        value={subj.studyStatus}
-                        onChange={(event) =>
-                          void handleSubjectStudyStatusChange(
-                            subj.id,
-                            event.target.value as SubjectStudyStatus,
-                          )
-                        }
-                        disabled={updatingSubjectId !== null}
-                      >
-                        <option value="not_started">Não iniciado</option>
-                        <option value="in_progress">Em andamento</option>
-                        <option value="theory_completed">Teoria concluída</option>
-                      </select>
-                    </label>
-                    <p className="mt-2 text-[11px] leading-relaxed text-muted">
-                      {updatingSubjectId === subj.id
-                        ? "Salvando estado..."
-                        : "Marcar a teoria como concluída não registra domínio automaticamente."}
-                    </p>
-                  </div>
+                  {isExpanded && (
+                    <div className="mt-2.5 grid gap-3 border-t border-line pt-3">
+                      <div className="grid gap-2 rounded-xl border border-dashed border-line bg-paper/70 p-3 sm:grid-cols-[minmax(0,260px)_1fr] sm:items-center">
+                        <label className={fieldClass}>
+                          Estado do estudo
+                          <select
+                            className={selectClass}
+                            value={subj.studyStatus}
+                            onChange={(event) =>
+                              void handleSubjectStudyStatusChange(
+                                subj.id,
+                                event.target.value as SubjectStudyStatus,
+                              )
+                            }
+                            disabled={updatingSubjectId !== null}
+                          >
+                            <option value="not_started">Não iniciado</option>
+                            <option value="in_progress">Em andamento</option>
+                            <option value="theory_completed">Teoria concluída</option>
+                          </select>
+                        </label>
+                        <p className="text-[11px] leading-relaxed text-muted">
+                          {updatingSubjectId === subj.id
+                            ? "Salvando estado..."
+                            : "Marcar a teoria como concluída acompanha a cobertura do edital sem assumir domínio."}
+                        </p>
+                      </div>
 
-                  {editingSubjectId === subj.id && (
-                    <div className="mt-4 grid gap-3 rounded-xl border border-blue-500/25 bg-paper/60 p-4 sm:grid-cols-2">
-                      <label className={fieldClass}>
-                        Nome do assunto
-                        <input className={inputClass} value={editingSubjectName} onChange={(event) => setEditingSubjectName(event.target.value)} maxLength={160} disabled={pendingSubjectId !== null} />
-                      </label>
-                      <label className={fieldClass}>
-                        Assunto pai
-                        <select className={selectClass} value={editingParentId} onChange={(event) => setEditingParentId(event.target.value)} disabled={pendingSubjectId !== null}>
-                          <option value="">Nenhum · disciplina principal</option>
-                          {orderedSubjects
-                            .filter(({ subject }) => subject.id !== subj.id && !isDescendantOf(subjects, subject, subj.id))
-                            .map(({ subject, depth: parentDepth }) => (
-                              <option key={subject.id} value={subject.id}>{"— ".repeat(parentDepth)}{subject.name}</option>
-                            ))}
-                        </select>
-                      </label>
-                      <div className="flex flex-wrap justify-end gap-2 sm:col-span-2">
-                        <button type="button" className={buttonQuietClass} onClick={() => setEditingSubjectId(null)} disabled={pendingSubjectId !== null}>Cancelar</button>
-                        <button type="button" className={buttonPrimaryClass} onClick={() => void handleUpdateSubject(subj)} disabled={pendingSubjectId !== null || !editingSubjectName.trim()}>
-                          {pendingSubjectId === subj.id ? "Salvando..." : "Salvar assunto"}
+                      {editingSubjectId === subj.id && (
+                        <div className="grid gap-3 rounded-xl border border-blue-500/25 bg-paper/60 p-3 sm:grid-cols-2">
+                          <label className={fieldClass}>
+                            Nome do assunto
+                            <input className={inputClass} value={editingSubjectName} onChange={(event) => setEditingSubjectName(event.target.value)} maxLength={160} disabled={pendingSubjectId !== null} />
+                          </label>
+                          <label className={fieldClass}>
+                            Assunto pai
+                            <select className={selectClass} value={editingParentId} onChange={(event) => setEditingParentId(event.target.value)} disabled={pendingSubjectId !== null}>
+                              <option value="">Nenhum · disciplina principal</option>
+                              {orderedSubjects
+                                .filter(({ subject }) => subject.id !== subj.id && !isDescendantOf(subjects, subject, subj.id))
+                                .map(({ subject, depth: parentDepth }) => (
+                                  <option key={subject.id} value={subject.id}>{"— ".repeat(parentDepth)}{subject.name}</option>
+                                ))}
+                            </select>
+                          </label>
+                          <div className="flex flex-wrap justify-end gap-2 sm:col-span-2">
+                            <button type="button" className={`${buttonQuietClass} min-h-8 px-2.5 py-1 text-xs`} onClick={() => setEditingSubjectId(null)} disabled={pendingSubjectId !== null}>Cancelar</button>
+                            <button type="button" className={`${buttonPrimaryClass} min-h-8 px-3 py-1 text-xs`} onClick={() => void handleUpdateSubject(subj)} disabled={pendingSubjectId !== null || !editingSubjectName.trim()}>
+                              {pendingSubjectId === subj.id ? "Salvando..." : "Salvar assunto"}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          className={`${buttonQuietClass} min-h-8 px-2.5 py-1 text-xs`}
+                          onClick={() => {
+                            setEditingSubjectId(subj.id);
+                            setEditingSubjectName(subj.name);
+                            setEditingParentId(subj.parentId ?? "");
+                            setSubjectActionError(null);
+                          }}
+                          disabled={pendingSubjectId !== null}
+                        >
+                          Renomear / mover
+                        </button>
+                        <button
+                          type="button"
+                          className={`${buttonQuietClass} min-h-8 px-2.5 py-1 text-xs`}
+                          aria-label={`Subir ${subj.name}`}
+                          onClick={() => void handleMoveSubject(subj, "up")}
+                          disabled={pendingSubjectId !== null || !hasSiblingInDirection(subjects, subj, "up")}
+                        >
+                          ↑ Subir
+                        </button>
+                        <button
+                          type="button"
+                          className={`${buttonQuietClass} min-h-8 px-2.5 py-1 text-xs`}
+                          aria-label={`Descer ${subj.name}`}
+                          onClick={() => void handleMoveSubject(subj, "down")}
+                          disabled={pendingSubjectId !== null || !hasSiblingInDirection(subjects, subj, "down")}
+                        >
+                          ↓ Descer
+                        </button>
+                        <button
+                          type="button"
+                          className={`${buttonQuietClass} min-h-8 px-2.5 py-1 text-xs`}
+                          onClick={() => {
+                            setSubjectName("");
+                            setSubjectParentId(subj.id);
+                            setActiveModal("subject");
+                          }}
+                          disabled={pendingSubjectId !== null}
+                        >
+                          + Subassunto
+                        </button>
+                        <button
+                          type="button"
+                          className={`${buttonQuietClass} ml-auto min-h-8 px-2.5 py-1 text-xs text-danger hover:bg-danger-soft`}
+                          onClick={() => void handleArchiveSubject(subj)}
+                          disabled={pendingSubjectId !== null}
+                        >
+                          {subj.parentId ? "Excluir assunto" : "Excluir disciplina"}
                         </button>
                       </div>
                     </div>
                   )}
-
-                <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-line pt-3">
-                  <button type="button" className={buttonQuietClass} onClick={() => {
-                    setEditingSubjectId(subj.id);
-                    setEditingSubjectName(subj.name);
-                    setEditingParentId(subj.parentId ?? "");
-                    setSubjectActionError(null);
-                  }} disabled={pendingSubjectId !== null}>Editar</button>
-                  <button type="button" className={buttonQuietClass} aria-label={`Subir ${subj.name}`} onClick={() => void handleMoveSubject(subj, "up")}
-                    disabled={pendingSubjectId !== null || !hasSiblingInDirection(subjects, subj, "up")}>↑ Subir</button>
-                  <button type="button" className={buttonQuietClass} aria-label={`Descer ${subj.name}`} onClick={() => void handleMoveSubject(subj, "down")}
-                    disabled={pendingSubjectId !== null || !hasSiblingInDirection(subjects, subj, "down")}>↓ Descer</button>
-                  <button type="button" className={buttonQuietClass} onClick={() => {
-                    setSubjectName("");
-                    setSubjectParentId(subj.id);
-                    setActiveModal("subject");
-                  }} disabled={pendingSubjectId !== null}>+ Subassunto</button>
-                  <button type="button" className={`${buttonQuietClass} ml-auto text-danger hover:bg-danger-soft`} onClick={() => void handleArchiveSubject(subj)} disabled={pendingSubjectId !== null}>
-                    {subj.parentId ? "Excluir assunto" : "Excluir disciplina"}
-                  </button>
                 </div>
-                  </details>
-                  <div className="mt-3 flex flex-wrap items-center gap-2">
-                    <button type="button" onClick={() => {
-                      setTaskSubjectId(subj.id);
-                      setTaskTitle(`Estudo focado de ${subj.name}`);
-                      setActiveModal("task");
-                    }} className={`${buttonPrimaryClass} px-3 py-1.5 text-xs`}>
-                      Agendar para esta disciplina
-                    </button>
-                  </div>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </section>

@@ -619,7 +619,7 @@ export function PracticeView({ plan, refreshKey, timezone = "system", openErrorN
   return (
     <div className="grid min-w-0 gap-6">
       {/* 1. Hero Banner Header */}
-      <section className="glass-hero relative min-w-0 rounded-3xl border border-white/12 p-4 text-white shadow-xl sm:p-6 lg:p-8">
+      <section className="glass-hero relative z-20 min-w-0 rounded-3xl border border-white/12 p-4 text-white shadow-xl sm:p-6 lg:p-8">
         <div className="relative z-10 grid w-full min-w-0 max-w-3xl gap-4">
           <div className="flex flex-wrap items-center gap-3">
             <span className="rounded-full bg-blue-500/20 border border-blue-400/30 px-3 py-1 text-xs font-bold uppercase tracking-wider text-blue-300 backdrop-blur-xs">
@@ -647,11 +647,11 @@ export function PracticeView({ plan, refreshKey, timezone = "system", openErrorN
             >
               + Adicionar questão
             </button>
-            <details className="relative">
+            <details className="relative z-30">
               <summary className={`${buttonOutlineLightClass} cursor-pointer list-none`}>
                 {questions.length === 0 ? "Importar questões" : "Importar ou exportar"}
               </summary>
-              <div className="absolute left-0 top-full z-20 mt-2 grid min-w-56 gap-1 rounded-xl border border-line bg-card p-2 text-ink shadow-xl">
+              <div className="absolute left-0 top-full z-30 mt-2 grid min-w-56 gap-1 rounded-xl border border-line bg-card p-2 text-ink shadow-xl">
                 <button type="button" onClick={handleStartImport} className="rounded-lg px-3 py-2 text-left text-xs font-semibold hover:bg-paper">Importar JSON (colar ou arquivo)</button>
                 <button type="button" onClick={() => { setIsImportModalOpen(false); setIsPdfImportOpen((open) => !open); }} className="rounded-lg px-3 py-2 text-left text-xs font-semibold hover:bg-paper">Importar questões de PDF</button>
                 {questions.length > 0 && <button type="button" onClick={handleExport} disabled={isExporting} className="rounded-lg px-3 py-2 text-left text-xs font-semibold hover:bg-paper disabled:opacity-50">{isExporting ? "Exportando..." : "Exportar questões (JSON)"}</button>}
@@ -1113,7 +1113,7 @@ export function PracticeView({ plan, refreshKey, timezone = "system", openErrorN
                 }
                 autoAddErrors={autoAddErrors}
                 onToggleAutoAddErrors={handleToggleAutoAddErrors}
-                disableKeyboardShortcuts={isEditorOpen || isNotebookEditorOpen || Boolean(importPreview)}
+                disableKeyboardShortcuts={isEditorOpen || isNotebookEditorOpen || isImportModalOpen}
                 onAddToErrorNotebook={(reason) => handleAddToErrorNotebook(selectedQuestion.id, reason)}
                onPrevious={handlePreviousQuestion}
                onNext={handleNextQuestion}
@@ -2189,7 +2189,7 @@ function QuestionEditor({
         role="dialog"
         aria-modal="true"
         aria-labelledby="question-editor-title"
-        className="flex w-full max-w-2xl max-h-[calc(100dvh-1.5rem)] flex-col overflow-hidden rounded-2xl border border-blue-500/30 bg-card p-4 shadow-2xl animate-fade-in sm:max-h-[calc(100dvh-3rem)] sm:p-6"
+        className="flex w-full max-w-3xl max-h-[calc(100dvh-1.5rem)] flex-col overflow-hidden rounded-2xl border border-blue-500/30 bg-card p-4 shadow-2xl animate-fade-in sm:max-h-[calc(100dvh-3rem)] sm:p-6"
       >
       <div className="mb-4 flex shrink-0 items-center justify-between gap-3 border-b border-line pb-3">
         <div className="min-w-0">
@@ -2213,7 +2213,7 @@ function QuestionEditor({
 
       <div className="min-h-0 flex-1 overflow-y-auto pr-1">
       <div className="grid gap-4">
-        <div className="grid gap-4 sm:grid-cols-3">
+        <div className="grid gap-4 md:grid-cols-3">
           <label className={fieldClass}>
             Formato
             <select

@@ -59,6 +59,8 @@ export function MaterialsView({ plan, refreshKey }: MaterialsViewProps) {
   const [message, setMessage] = useState<string | null>(null);
   const [isImportingModalOpen, setIsImportingModalOpen] = useState(false);
   const [notesRefreshVersion, setNotesRefreshVersion] = useState(0);
+  const [expandedMaterialId, setExpandedMaterialId] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<"library" | "notes">("library");
 
   useEffect(() => {
     let cancelled = false;
@@ -530,220 +532,268 @@ export function MaterialsView({ plan, refreshKey }: MaterialsViewProps) {
         </div>
       )}
 
-      {/* 2. Main Content Grid - Library & Notes Panel */}
-      <div className="grid gap-6">
-        {/* Material library list */}
-        <section className="rounded-2xl border border-line bg-card p-5 lg:p-6 shadow-xs flex flex-col">
-          <div className="flex items-center justify-between border-b border-line pb-3 mb-4">
-            <div>
-              <Eyebrow>Sua Biblioteca</Eyebrow>
-              <h3 className="font-heading text-lg font-bold text-ink">Arquivos & Links</h3>
-            </div>
-            <span className="font-mono text-xs font-bold text-muted bg-paper-deep px-2.5 py-1 rounded-lg">
+      {/* 2. Main Content Grid - Library & Notes Tabs */}
+      <div className="grid gap-4">
+        {!readerMaterial && (
+          <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-line bg-card p-1.5 shadow-xs" role="tablist" aria-label="Seções de materiais">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "library"}
+              onClick={() => setActiveTab("library")}
+              className={`rounded-xl px-4 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
+                activeTab === "library"
+                  ? "bg-blue-600 text-white shadow-xs"
+                  : "text-muted hover:bg-paper hover:text-ink"
+              }`}
+            >
+              Arquivos & Links ({materials.length})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "notes"}
+              onClick={() => setActiveTab("notes")}
+              className={`rounded-xl px-4 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
+                activeTab === "notes"
+                  ? "bg-blue-600 text-white shadow-xs"
+                  : "text-muted hover:bg-paper hover:text-ink"
+              }`}
+            >
+              Anotações e resumos {notes.length > 0 ? `(${notes.length})` : ""}
+            </button>
+          </div>
+        )}
+
+        {(readerMaterial || activeTab === "library") && (
+        <section className="flex flex-col rounded-2xl border border-line bg-card p-4 shadow-xs lg:p-5">
+          <div className="mb-3 flex items-center justify-between border-b border-line pb-2.5">
+            <h3 className="font-heading text-base font-bold text-ink">Arquivos & Links</h3>
+            <span className="rounded-lg bg-paper-deep px-2.5 py-0.5 font-mono text-xs font-bold text-muted">
               {filteredMaterials.length} de {materials.length}
             </span>
           </div>
 
-          {/* Search controls only help after there is something to find. */}
-          {materials.length > 0 && <div className="grid gap-2.5 mb-4">
-            <input
-              type="text"
-              className={inputClass}
-              placeholder="Buscar por título, link, matéria ou etiqueta..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-            />
-
-            <select
-              className={selectClass}
-              value={subjectFilter}
-              onChange={(e) => setSubjectFilter(e.target.value)}
-            >
-              <option value="">Todas as matérias</option>
-              {(plan?.subjects ?? []).map((subj) => (
-                <option key={subj.id} value={subj.id}>
-                  {subj.name}
-                </option>
-              ))}
-            </select>
-          </div>}
+          {/* Search and subject filter on the same row */}
+          {materials.length > 0 && (
+            <div className="mb-3 grid gap-2.5 sm:grid-cols-[minmax(0,1fr)_240px]">
+              <input
+                type="text"
+                className={inputClass}
+                placeholder="Buscar por título, link, matéria ou etiqueta..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+              />
+              <select
+                className={selectClass}
+                value={subjectFilter}
+                onChange={(e) => setSubjectFilter(e.target.value)}
+              >
+                <option value="">Todas as matérias</option>
+                {(plan?.subjects ?? []).map((subj) => (
+                  <option key={subj.id} value={subj.id}>
+                    {subj.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           {isLoading ? (
-            <div className="flex justify-center items-center py-12 text-sm text-muted">
-              <div className="size-6 animate-spin rounded-full border-2 border-blue-600 border-t-transparent mr-2" />
+            <div className="flex items-center justify-center py-10 text-sm text-muted">
+              <div className="mr-2 size-5 animate-spin rounded-full border-2 border-blue-600 border-t-transparent" />
               Carregando materiais locais...
             </div>
           ) : filteredMaterials.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-line bg-paper p-8 text-center text-xs text-muted">
+            <div className="rounded-xl border border-dashed border-line bg-paper p-6 text-center text-xs text-muted">
               <p className="font-bold text-ink">{materials.length === 0 ? "Sua biblioteca está vazia." : "Nenhum material encontrado."}</p>
               <p className="mt-1">
                 {materials.length === 0
                   ? "Adicione um PDF ou link. Ele ficará salvo aqui para abrir e fazer anotações."
                   : "Tente outro termo ou limpe a busca e o filtro de disciplina."}
               </p>
-              {materials.length > 0 && <button
-                type="button"
-                onClick={() => {
-                  setSearchQuery("");
-                  setSubjectFilter("");
-                }}
-                className={`${buttonPrimaryClass} mt-4 text-xs`}
-              >Limpar Filtros</button>}
+              {materials.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery("");
+                    setSubjectFilter("");
+                  }}
+                  className={`${buttonPrimaryClass} mt-3 text-xs`}
+                >
+                  Limpar Filtros
+                </button>
+              )}
             </div>
           ) : (
-            <div className="grid max-h-[540px] gap-3 overflow-y-auto pr-1 xl:grid-cols-2">
-              {filteredMaterials.map((item) => (
-                <div
-                  key={item.id}
-                  className="flex flex-col gap-3 rounded-xl border border-line bg-paper/80 p-4 transition-all duration-150 ease-out hover:border-blue-500/40 hover:bg-paper shadow-xs"
-                >
-                  <div className="flex items-start gap-3 min-w-0">
-                    <div className={`flex size-10 shrink-0 items-center justify-center rounded-xl font-extrabold text-xs border font-mono ${item.sourceUrl ? "border-blue-500/20 bg-blue-500/10 text-blue-600" : "border-red-500/20 bg-red-500/10 text-red-600"}`}>
-                      {getMaterialFormat(item)}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <h4 className="truncate font-bold text-xs text-ink">{item.originalName}</h4>
-                      {item.sourceUrl ? (
-                        <span className="mt-1 block truncate text-[11px] text-muted" title={item.sourceUrl}>
-                          {item.sourceUrl}
-                        </span>
-                      ) : null}
-                      <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-muted">
-                        <span className="rounded bg-paper-deep px-1.5 py-0.5 font-medium border border-line">
-                          {item.subjects[0]?.name || "Geral"}
-                        </span>
-                        <span className="font-mono tabular-nums">
-                          {item.sourceUrl ? "Link externo" : `Página ${item.currentPage} · ${formatBytes(item.byteSize)}`}
-                        </span>
+            <div className="grid max-h-[540px] gap-1.5 overflow-y-auto pr-1">
+              {filteredMaterials.map((item) => {
+                const isExpanded = expandedMaterialId === item.id;
+                return (
+                  <div
+                    key={item.id}
+                    className="rounded-xl border border-line bg-paper/80 px-3.5 py-2.5 shadow-xs transition-all duration-150 ease-out hover:border-blue-500/40 hover:bg-paper"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2.5">
+                      <div className="flex min-w-0 flex-1 items-center gap-3">
+                        <div className={`flex size-8 shrink-0 items-center justify-center rounded-lg border font-mono text-[11px] font-extrabold ${item.sourceUrl ? "border-blue-500/20 bg-blue-500/10 text-blue-600" : "border-red-500/20 bg-red-500/10 text-red-600"}`}>
+                          {getMaterialFormat(item)}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <h4 className="truncate text-xs font-bold text-ink sm:text-sm" title={item.originalName}>
+                            {item.originalName}
+                          </h4>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-muted">
+                            <span className="rounded border border-line bg-paper-deep px-1.5 py-0.5 font-medium">
+                              {item.subjects[0]?.name || "Geral"}
+                            </span>
+                            <span className="font-mono tabular-nums">
+                              {item.sourceUrl ? "Link externo" : `Pág. ${item.currentPage} · ${formatBytes(item.byteSize)}`}
+                            </span>
+                            {item.sourceUrl && (
+                              <span className="hidden truncate text-[11px] text-muted/80 md:inline" title={item.sourceUrl}>
+                                · {item.sourceUrl}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleOpenIntegrated(item)}
+                          disabled={isBusy}
+                          className={`${buttonPrimaryClass} min-h-8 px-3 py-1 text-xs`}
+                        >
+                          {isPdfMaterial(item) ? "Ler PDF" : item.sourceUrl ? "Abrir link" : "Abrir"}
+                        </button>
+                        <button
+                          type="button"
+                          aria-expanded={isExpanded}
+                          onClick={() => setExpandedMaterialId((current) => (current === item.id ? null : item.id))}
+                          disabled={isBusy}
+                          className={`${buttonSecondaryClass} min-h-8 px-2.5 py-1 text-xs`}
+                        >
+                          {isExpanded ? "Fechar" : "Organizar"}
+                        </button>
                       </div>
                     </div>
-                  </div>
 
-                  <details className="rounded-xl border border-line bg-card px-3 py-2">
-                  <summary className="cursor-pointer text-xs font-semibold text-muted">Organizar e outras ações</summary>
-                  <div className="mt-3 grid gap-3">
-                  <label className="grid gap-1.5">
-                    <span className="text-[11px] font-semibold uppercase tracking-wide text-muted">
-                      Disciplinas e assuntos
-                    </span>
-                    <div className="flex gap-2">
-                      <select
-                        className={`${inputClass} min-w-0 flex-1 text-xs`}
-                        multiple
-                        size={Math.min(4, Math.max(2, (plan?.subjects.length ?? 0) + item.subjects.length))}
-                        value={subjectDrafts[item.id] ?? item.subjects.map((subject) => subject.id)}
-                        onChange={(event) =>
-                          setSubjectDrafts((currentDrafts) => ({
-                            ...currentDrafts,
-                            [item.id]: Array.from(
-                              event.target.selectedOptions,
-                              (option) => option.value,
-                            ),
-                          }))
-                        }
-                        disabled={isBusy}
-                        aria-label={`Disciplinas e assuntos de ${item.originalName}`}
-                      >
-                        {[...
-                          item.subjects.map((subject) => ({ id: subject.id, name: subject.name })),
-                          ...(plan?.subjects ?? [])
-                            .filter((subject) => !item.subjects.some((itemSubject) => itemSubject.id === subject.id))
-                            .map((subject) => ({ id: subject.id, name: subject.name })),
-                        ].map((subject) => (
-                          <option key={subject.id} value={subject.id}>
-                            {subject.name}
-                          </option>
-                        ))}
-                      </select>
-                      <button
-                        type="button"
-                        onClick={() => handleSaveSubjects(item)}
-                        className={`${buttonSecondaryClass} shrink-0 self-start px-3 py-1 text-xs`}
-                        disabled={isBusy}
-                      >
-                        Salvar
-                      </button>
-                    </div>
-                    <span className="text-[10px] text-muted">Use Ctrl/Cmd para selecionar mais de um vínculo.</span>
-                  </label>
+                    {isExpanded && (
+                      <div className="mt-2.5 grid gap-3 border-t border-line pt-3">
+                        <label className="grid gap-1.5">
+                          <span className="text-[11px] font-semibold uppercase tracking-wide text-muted">
+                            Disciplinas e assuntos
+                          </span>
+                          <div className="flex gap-2">
+                            <select
+                              className={`${inputClass} min-w-0 flex-1 text-xs`}
+                              multiple
+                              size={Math.min(4, Math.max(2, (plan?.subjects.length ?? 0) + item.subjects.length))}
+                              value={subjectDrafts[item.id] ?? item.subjects.map((subject) => subject.id)}
+                              onChange={(event) =>
+                                setSubjectDrafts((currentDrafts) => ({
+                                  ...currentDrafts,
+                                  [item.id]: Array.from(
+                                    event.target.selectedOptions,
+                                    (option) => option.value,
+                                  ),
+                                }))
+                              }
+                              disabled={isBusy}
+                              aria-label={`Disciplinas e assuntos de ${item.originalName}`}
+                            >
+                              {[
+                                ...item.subjects.map((subject) => ({ id: subject.id, name: subject.name })),
+                                ...(plan?.subjects ?? [])
+                                  .filter((subject) => !item.subjects.some((itemSubject) => itemSubject.id === subject.id))
+                                  .map((subject) => ({ id: subject.id, name: subject.name })),
+                              ].map((subject) => (
+                                <option key={subject.id} value={subject.id}>
+                                  {subject.name}
+                                </option>
+                              ))}
+                            </select>
+                            <button
+                              type="button"
+                              onClick={() => handleSaveSubjects(item)}
+                              className={`${buttonSecondaryClass} min-h-8 shrink-0 self-start px-3 py-1 text-xs`}
+                              disabled={isBusy}
+                            >
+                              Salvar
+                            </button>
+                          </div>
+                          <span className="text-[10px] text-muted">Use Ctrl/Cmd para selecionar mais de um vínculo.</span>
+                        </label>
 
-                  <label className="grid gap-1.5">
-                    <span className="text-[11px] font-semibold uppercase tracking-wide text-muted">
-                      Etiquetas
-                    </span>
-                    <div className="flex gap-2">
-                      <input
-                        className={`${inputClass} min-w-0 flex-1 text-xs`}
-                        type="text"
-                        value={tagDrafts[item.id] ?? item.tags.join(", ")}
-                        onChange={(event) =>
-                          setTagDrafts((currentDrafts) => ({
-                            ...currentDrafts,
-                            [item.id]: event.target.value,
-                          }))
-                        }
-                        placeholder="Ex.: revisão, constitucional"
-                        disabled={isBusy}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => handleSaveTags(item)}
-                        className={`${buttonSecondaryClass} shrink-0 px-3 py-1 text-xs`}
-                        disabled={isBusy}
-                      >
-                        Salvar
-                      </button>
-                    </div>
-                    <span className="text-[10px] text-muted">Separe as etiquetas por vírgulas.</span>
-                  </label>
+                        <label className="grid gap-1.5">
+                          <span className="text-[11px] font-semibold uppercase tracking-wide text-muted">
+                            Etiquetas
+                          </span>
+                          <div className="flex gap-2">
+                            <input
+                              className={`${inputClass} min-w-0 flex-1 text-xs`}
+                              type="text"
+                              value={tagDrafts[item.id] ?? item.tags.join(", ")}
+                              onChange={(event) =>
+                                setTagDrafts((currentDrafts) => ({
+                                  ...currentDrafts,
+                                  [item.id]: event.target.value,
+                                }))
+                              }
+                              placeholder="Ex.: revisão, constitucional"
+                              disabled={isBusy}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleSaveTags(item)}
+                              className={`${buttonSecondaryClass} min-h-8 shrink-0 px-3 py-1 text-xs`}
+                              disabled={isBusy}
+                            >
+                              Salvar
+                            </button>
+                          </div>
+                          <span className="text-[10px] text-muted">Separe as etiquetas por vírgulas.</span>
+                        </label>
 
-                  <div className="flex items-center justify-end gap-2 border-t border-line pt-2">
-                    <button
-                      type="button"
-                      onClick={() => void handleDeleteMaterial(item)}
-                      className={`${buttonQuietClass} mr-auto px-2.5 py-1 text-xs text-danger hover:text-danger`}
-                      disabled={isBusy}
-                    >
-                      Remover material
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleOpenExternal(item)}
-                      disabled={isBusy}
-                      className={`${buttonQuietClass} text-xs px-2.5 py-1`}
-                      title="Abrir com o aplicativo padrão do sistema"
-                    >
-                      ↗ {item.sourceUrl ? "Abrir link" : isPdfMaterial(item) ? "Externo" : "Abrir arquivo"}
-                    </button>
+                        <div className="flex items-center justify-end gap-2 border-t border-line pt-2">
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteMaterial(item)}
+                            className={`${buttonQuietClass} mr-auto min-h-8 px-2.5 py-1 text-xs text-danger hover:bg-danger-soft`}
+                            disabled={isBusy}
+                          >
+                            Remover material
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenExternal(item)}
+                            disabled={isBusy}
+                            className={`${buttonQuietClass} min-h-8 px-2.5 py-1 text-xs`}
+                            title="Abrir com o aplicativo padrão do sistema"
+                          >
+                            ↗ {item.sourceUrl ? "Abrir link" : isPdfMaterial(item) ? "Abrir externo" : "Abrir arquivo"}
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
-                  </div>
-                  </details>
-                  <button type="button" onClick={() => handleOpenIntegrated(item)}
-                    disabled={isBusy}
-                    className={`${buttonPrimaryClass} self-start px-3.5 py-1 text-xs`}>
-                    {isPdfMaterial(item) ? "Ler PDF" : item.sourceUrl ? "Abrir link" : "Abrir arquivo"}
-                  </button>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </section>
+        )}
 
-        {/* Notes & Summaries Panel (hidden while split-view reader is open to avoid duplicate instances) */}
-        {!readerMaterial && (
-        <details className="rounded-2xl border border-line bg-card p-5 shadow-xs">
-          <summary className="cursor-pointer list-none text-sm font-semibold text-ink">
-            Anotações e resumos <span className="ml-1 text-xs font-normal text-muted">(ligados a um material ou disciplina)</span>
-          </summary>
-          <div className="mt-4">
+        {/* Notes & Summaries Tab (hidden while split-view reader is open to avoid duplicate instances) */}
+        {!readerMaterial && activeTab === "notes" && (
           <NotesPanel
             plan={plan}
             materials={materials}
             refreshKey={refreshKey + notesRefreshVersion}
             onNotesChanged={setNotes}
           />
-          </div>
-        </details>
         )}
       </div>
     </div>

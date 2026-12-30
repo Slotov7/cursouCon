@@ -180,6 +180,13 @@ select option {
 @supports (appearance: base-select) {
   select:not([multiple]) {
     appearance: base-select;
+    align-items: center;
+  }
+
+  select:not([multiple])::picker-icon {
+    margin-inline-start: auto;
+    display: inline-flex;
+    align-items: center;
   }
 
   select:not([multiple])::picker(select) {

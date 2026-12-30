@@ -14,7 +14,7 @@ export const fieldClass = "grid gap-1.5 text-xs font-semibold text-ink";
 export const inputClass =
   "min-h-11 w-full rounded-xl border border-line bg-paper/80 px-3.5 text-sm font-normal text-ink transition-all duration-150 ease-out placeholder:text-input-placeholder focus:border-blue-500 focus:bg-card focus:outline-none focus:ring-3 focus:ring-blue-500/15 hover:border-muted/50 disabled:cursor-not-allowed disabled:opacity-60";
 export const textareaClass = `${inputClass} min-h-[100px] resize-y py-3 leading-relaxed`;
-export const selectClass = `${inputClass} cursor-pointer`;
+export const selectClass = `${inputClass} min-h-10 cursor-pointer items-center px-3 py-2.5 pr-8 leading-normal`;
 
 export function BrandMark({
   large = false,

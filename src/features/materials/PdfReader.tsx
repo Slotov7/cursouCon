@@ -254,13 +254,13 @@ export function PdfReader({ material, onClose, onMaterialUpdated }: PdfReaderPro
 
   return (
     <section className="overflow-hidden rounded-[20px] border border-line bg-card" aria-labelledby="pdf-reader-title">
-      <header className="flex flex-wrap items-start justify-between gap-4 bg-ink px-5 py-5 text-contrast lg:px-7">
+      <header className="flex flex-wrap items-start justify-between gap-4 border-b border-line bg-forest px-5 py-5 text-contrast lg:px-7">
         <div className="min-w-0">
           <Eyebrow light>Leitura local</Eyebrow>
-          <h3 id="pdf-reader-title" className="mt-2 truncate text-2xl font-extrabold tracking-[-.05em]">
+          <h3 id="pdf-reader-title" className="mt-2 truncate text-2xl font-extrabold tracking-[-.05em] text-white">
             {material.originalName}
           </h3>
-          <p className="mt-2 text-sm text-contrast/65">
+          <p className="mt-2 text-sm text-slate-300">
             PDF renderizado no app. A última página fica salva no espaço.
           </p>
         </div>
