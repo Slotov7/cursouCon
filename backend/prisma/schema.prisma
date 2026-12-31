@@ -1,0 +1,408 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String   @id @default(uuid())
+  name         String
+  email        String   @unique
+  passwordHash String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  preference                UserPreference?
+  interestProfile           InterestProfile?
+  workspaces                Workspace[]
+  preparations              Preparation[]
+  subjects                  Subject[]
+  tasks                     StudyTask[]
+  sessions                  StudySession[]
+  reviews                   StudyReview[]
+  materials                 Material[]
+  notes                     Note[]
+  questions                 Question[]
+  attempts                  QuestionAttempt[]
+  notebooks                 Notebook[]
+  simulations               Simulation[]
+  flashcards                Flashcard[]
+  flashcardReviewOperations FlashcardReviewOperation[]
+  discursives               DiscursiveQuestion[]
+  contests                  ManualContest[]
+}
+
+model UserPreference {
+  id                  String   @id @default(uuid())
+  userId              String   @unique
+  user                User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  theme               String   @default("dark")
+  reducedMotion       Boolean  @default(false)
+  highContrast        Boolean  @default(false)
+  timezone            String   @default("system")
+  gamificationVisible Boolean  @default(false)
+  updatedAt           DateTime @updatedAt
+}
+
+model InterestProfile {
+  id                 String   @id @default(uuid())
+  userId             String   @unique
+  user               User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  areas              String[] @default([])
+  itSpecialties      String[] @default([])
+  education          String?
+  preferredLocations String[] @default([])
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+}
+
+model Workspace {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Preparation {
+  id                      String   @id @default(uuid())
+  userId                  String
+  user                    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name                    String
+  organization            String?
+  role                    String?
+  board                   String?
+  examDate                String?
+  isPrimary               Boolean  @default(false)
+  examRulesMarkdown       String?
+  referenceMaterialId     String?
+  referenceDocumentStatus String   @default("reference")
+  reviewReservePercent    Int      @default(20)
+  cyclePosition           Int      @default(0)
+  availabilityJson        Json?
+  cycleSlotsJson          Json?
+  createdAt               DateTime @default(now())
+  updatedAt               DateTime @updatedAt
+
+  subjects    Subject[]
+  tasks       StudyTask[]
+  simulations Simulation[]
+}
+
+model Subject {
+  id            String      @id @default(uuid())
+  userId        String
+  user          User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  preparationId String
+  preparation   Preparation @relation(fields: [preparationId], references: [id], onDelete: Cascade)
+  parentId      String?
+  name          String
+  position      Int         @default(0)
+  priority      Int         @default(3)
+  examWeight    Float?
+  studyStatus   String      @default("not_started")
+  reviewDone    Boolean     @default(false)
+  questionsDone Boolean     @default(false)
+  archivedAt    DateTime?
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  tasks       StudyTask[]
+  reviews     StudyReview[]
+  notes       Note[]
+  questions   Question[]
+  flashcards  Flashcard[]
+  discursives DiscursiveQuestion[]
+}
+
+model StudyTask {
+  id             String      @id @default(uuid())
+  userId         String
+  user           User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  preparationId  String
+  preparation    Preparation @relation(fields: [preparationId], references: [id], onDelete: Cascade)
+  subjectId      String?
+  subject        Subject?    @relation(fields: [subjectId], references: [id], onDelete: SetNull)
+  materialId     String?
+  material       Material?   @relation(fields: [materialId], references: [id], onDelete: SetNull)
+  title          String
+  objective      String?
+  scheduledFor   String
+  plannedMinutes Int         @default(45)
+  status         String      @default("pending")
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+
+  sessions StudySession[]
+}
+
+model StudySession {
+  id               String    @id @default(uuid())
+  userId           String
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  taskId           String
+  task             StudyTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  status           String    @default("active")
+  category         String?
+  stopPoint        String?
+  effectiveSeconds Int       @default(0)
+  pausedSeconds    Int       @default(0)
+  startedAt        DateTime  @default(now())
+  activeStartedAt  DateTime?
+  pausedStartedAt  DateTime?
+  endedAt          DateTime?
+  summaryMarkdown  String?
+  difficulty       String?
+  nextSteps        String?
+  xpGranted        Int       @default(0)
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@index([userId, status])
+}
+
+model StudyReview {
+  id          String    @id @default(uuid())
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  subjectId   String
+  subject     Subject   @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  dueDate     String
+  stage       Int       @default(1)
+  totalStages Int       @default(4)
+  completedAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+}
+
+model Material {
+  id           String   @id @default(uuid())
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  originalName String
+  mimeType     String
+  byteSize     Int      @default(0)
+  storageKey   String?
+  sourceUrl    String?
+  currentPage  Int      @default(1)
+  tags         String[] @default([])
+  subjectIds   String[] @default([])
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  notes Note[]
+  tasks StudyTask[]
+}
+
+model Note {
+  id              String    @id @default(uuid())
+  userId          String
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title           String
+  contentMarkdown String    @default("")
+  materialId      String?
+  material        Material? @relation(fields: [materialId], references: [id], onDelete: SetNull)
+  subjectId       String?
+  subject         Subject?  @relation(fields: [subjectId], references: [id], onDelete: SetNull)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+}
+
+model Question {
+  id                  String   @id @default(uuid())
+  userId              String
+  user                User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  subjectId           String?
+  subject             Subject? @relation(fields: [subjectId], references: [id], onDelete: SetNull)
+  questionType        String   @default("multiple_choice")
+  statementMarkdown   String
+  optionsJson         Json
+  answerKey           String?
+  explanationMarkdown String?
+  board               String?
+  organization        String?
+  role                String?
+  examYear            Int?
+  status              String   @default("active")
+  subjectIds          String[] @default([])
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  attempts        QuestionAttempt[]
+  notebookEntries NotebookEntry[]
+}
+
+model QuestionAttempt {
+  id                 String   @id @default(uuid())
+  userId             String
+  user               User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  questionId         String
+  question           Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  selectedKey        String?
+  confidence         String   @default("certain")
+  elapsedSeconds     Int      @default(0)
+  answerKeyAtAttempt String?
+  result             String
+  answeredAt         DateTime @default(now())
+}
+
+model Notebook {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  slug       String?
+  name       String
+  kind       String   @default("manual")
+  filterJson Json?
+  createdAt  DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  entries NotebookEntry[]
+}
+
+model NotebookEntry {
+  id          String   @id @default(uuid())
+  notebookId  String
+  notebook    Notebook @relation(fields: [notebookId], references: [id], onDelete: Cascade)
+  questionId  String
+  question    Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  reason      String?
+  observation String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([notebookId, questionId])
+}
+
+model Simulation {
+  id               String      @id @default(uuid())
+  userId           String
+  user             User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  preparationId    String
+  preparation      Preparation @relation(fields: [preparationId], references: [id], onDelete: Cascade)
+  title            String
+  mode             String      @default("training")
+  status           String      @default("draft")
+  questionCount    Int
+  timeLimitSeconds Int?
+  negativePoints   Float       @default(0)
+  blankPoints      Float       @default(0)
+  annulledPoints   Float       @default(1)
+  startedAt        DateTime?
+  endsAt           DateTime?
+  finishedAt       DateTime?
+  createdAt        DateTime    @default(now())
+  updatedAt        DateTime    @updatedAt
+
+  questions SimulationQuestion[]
+}
+
+model SimulationQuestion {
+  id             String     @id @default(uuid())
+  simulationId   String
+  simulation     Simulation @relation(fields: [simulationId], references: [id], onDelete: Cascade)
+  questionId     String
+  position       Int
+  weight         Float      @default(1)
+  selectedKey    String?
+  result         String?
+  elapsedSeconds Int        @default(0)
+
+  @@unique([simulationId, position])
+}
+
+model Flashcard {
+  id               String    @id @default(uuid())
+  userId           String
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  subjectId        String?
+  subject          Subject?  @relation(fields: [subjectId], references: [id], onDelete: SetNull)
+  front            String
+  back             String
+  intervalDays     Int       @default(0)
+  ease             Int       @default(250)
+  repetitions      Int       @default(0)
+  dueDate          String
+  algorithmVersion Int       @default(1)
+  archivedAt       DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  reviewOperations FlashcardReviewOperation[]
+}
+
+model FlashcardReviewOperation {
+  id                     String    @id @default(uuid())
+  userId                 String
+  user                   User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  flashcardId            String
+  flashcard              Flashcard @relation(fields: [flashcardId], references: [id], onDelete: Cascade)
+  operationId            String
+  rating                 String
+  today                  String
+  resultSubjectId        String?
+  resultFront            String
+  resultBack             String
+  resultIntervalDays     Int
+  resultEase             Int
+  resultRepetitions      Int
+  resultDueDate          String
+  resultAlgorithmVersion Int
+  createdAt              DateTime  @default(now())
+
+  @@unique([userId, operationId])
+}
+
+model DiscursiveQuestion {
+  id                String   @id @default(uuid())
+  userId            String
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  subjectId         String?
+  subject           Subject? @relation(fields: [subjectId], references: [id], onDelete: SetNull)
+  statementMarkdown String
+  referenceMarkdown String?
+  rubricMarkdown    String?
+  sourceName        String?
+  board             String?
+  organization      String?
+  role              String?
+  examYear          Int?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  attempts DiscursiveAttempt[]
+}
+
+model DiscursiveAttempt {
+  id               String             @id @default(uuid())
+  questionId       String
+  question         DiscursiveQuestion @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  responseMarkdown String
+  selfAssessment   String
+  elapsedSeconds   Int                @default(0)
+  answeredAt       DateTime           @default(now())
+}
+
+model ManualContest {
+  id              String   @id @default(uuid())
+  userId          String
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name            String
+  organization    String?
+  role            String?
+  board           String?
+  status               String   @default("expected")
+  sourceUrl            String?
+  registrationStartsOn String?
+  registrationEnd      String?
+  feeDeadline          String?
+  examDate             String?
+  notes                String?
+  isFavorite           Boolean  @default(false)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+}
