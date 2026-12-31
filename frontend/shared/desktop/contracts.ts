@@ -665,6 +665,7 @@ export type QuestionAttachmentSourceSummary = {
 export type QuestionSummary = {
   id: string;
   questionType: QuestionType;
+  supportTextMarkdown?: string | null;
   statementMarkdown: string;
   options: QuestionOptionSummary[];
   answerKey: string | null;
@@ -913,6 +914,7 @@ export type CreateQuestionOptionRequest = {
 
 export type CreateQuestionRequest = {
   questionType: QuestionType;
+  supportTextMarkdown?: string | null;
   statementMarkdown: string;
   options: CreateQuestionOptionRequest[];
   answerKey: string | null;
@@ -961,6 +963,7 @@ export type SimulationQuestionSummary = {
   subjectId: string | null;
   subjectName: string | null;
   questionType: QuestionType;
+  supportTextMarkdown?: string | null;
   statementMarkdown: string;
   options: QuestionOptionSummary[];
   selectedKey: string | null;
@@ -2018,6 +2021,10 @@ export function parseSimulationDetail(value: unknown): SimulationDetail {
         subjectId: parseOptionalString(question.subjectId, "o assunto da questão do simulado"),
         subjectName: parseOptionalString(question.subjectName, "o nome do assunto do simulado"),
         questionType: parseQuestionType(question.questionType),
+        supportTextMarkdown:
+          question.supportTextMarkdown === undefined
+            ? null
+            : parseOptionalString(question.supportTextMarkdown, "o texto de apoio do simulado"),
         statementMarkdown: question.statementMarkdown,
         options: question.options.map(parseQuestionOption),
         selectedKey: parseOptionalString(question.selectedKey, "a resposta do simulado"),
@@ -2251,6 +2258,10 @@ export function parseQuestion(value: unknown): QuestionSummary {
   return {
     id: value.id,
     questionType: parseQuestionType(value.questionType),
+    supportTextMarkdown:
+      value.supportTextMarkdown === undefined
+        ? null
+        : parseOptionalString(value.supportTextMarkdown, "o texto de apoio da questão"),
     statementMarkdown: value.statementMarkdown,
     options: value.options.map(parseQuestionOption),
     answerKey: parseOptionalString(value.answerKey, "o gabarito da questão"),

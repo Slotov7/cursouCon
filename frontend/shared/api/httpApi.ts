@@ -8,9 +8,11 @@ import type {
   AuthSessionResponse,
   AuthUser,
   CompleteStudyReviewResult,
+  CreateExternalSimulationRequest,
   CreateManualStudyResult,
   DailyPlan,
   DiscursiveQuestionSummary,
+  ExternalSimulationSummary,
   FinishStudySessionResult,
   FlashcardSummary,
   GamificationOverview,
@@ -20,6 +22,7 @@ import type {
   NoteSummary,
   NotebookSummary,
   PreparationSummary,
+  ProgressPeriodAnalytics,
   QuestionPerformanceSummary,
   QuestionSummary,
   ReuseSubjectResult,
@@ -31,6 +34,7 @@ import type {
   StudyPlanningSummary,
   StudyProgressSummary,
   StudyReviewSummary,
+  StudyRoutineSettings,
   StudySessionSummary,
   SubjectSummary,
   WorkspaceSummary,
@@ -46,9 +50,8 @@ export class HttpApiError extends Error {
   }
 }
 
-export function resolveApiBaseUrl(configured = getApiBaseUrl(), isDev = import.meta.env.DEV): string {
-  if (configured) return configured;
-  return isDev ? "http://localhost:3001" : "";
+export function resolveApiBaseUrl(configured = getApiBaseUrl(), _isDev = import.meta.env.DEV): string {
+  return configured || "";
 }
 
 export function getApiErrorMessage(error: unknown): string {
@@ -111,6 +114,7 @@ function unsupportedInWeb(feature: string): never {
 }
 
 type ParsedBatchQuestion = {
+  supportTextMarkdown?: string | null;
   statementMarkdown: string;
   questionType: "multiple_choice" | "true_false";
   options: Array<{ key: string; text: string }>;
@@ -198,6 +202,32 @@ function parseJsonQuestionBatch(
     if (!subjectByNormName.has(key)) subjectByNormName.set(key, subj);
   }
   const fallbackSubject = fallbackSubjectId ? (subjectById.get(fallbackSubjectId) ?? null) : null;
+
+  const sharedTextsById = new Map<string, string>();
+  const rawSharedTexts =
+    rootObj?.textos ??
+    rootObj?.texts ??
+    rootObj?.textosApoio ??
+    rootObj?.textos_apoio ??
+    rootObj?.supportTexts;
+  if (Array.isArray(rawSharedTexts)) {
+    for (const entry of rawSharedTexts) {
+      if (typeof entry !== "object" || entry === null) continue;
+      const t = entry as Record<string, unknown>;
+      const id = String(t.id ?? t.codigo ?? t.key ?? "").trim();
+      const body = String(t.conteudo ?? t.content ?? t.texto ?? t.text ?? t.markdown ?? "").trim();
+      if (!id || !body) continue;
+      const title = String(t.titulo ?? t.title ?? "").trim();
+      const formatted = title ? `**${title}**\n\n${body}` : body;
+      sharedTextsById.set(id.toLowerCase(), formatted);
+    }
+  } else if (typeof rawSharedTexts === "object" && rawSharedTexts !== null) {
+    for (const [k, v] of Object.entries(rawSharedTexts as Record<string, unknown>)) {
+      const id = k.trim();
+      const body = typeof v === "string" ? v.trim() : "";
+      if (id && body) sharedTextsById.set(id.toLowerCase(), body);
+    }
+  }
 
   const rootBoard = rootObj?.banca ?? rootObj?.board ?? null;
   const rootOrganization = rootObj?.orgao ?? rootObj?.organization ?? null;
@@ -292,6 +322,26 @@ function parseJsonQuestionBatch(
     }
 
     const explanationRaw = item.explanationMarkdown ?? item.comentario ?? item.explanation ?? null;
+    const directSupportRaw =
+      item.supportTextMarkdown ??
+      item.supportText ??
+      item.textoApoio ??
+      item.texto_apoio ??
+      item.textoBase ??
+      item.texto_base ??
+      null;
+    const supportRefIdRaw =
+      item.textoId ?? item.texto_id ?? item.textId ?? item.supportTextId ?? null;
+    let supportTextMarkdown: string | null =
+      typeof directSupportRaw === "string" && directSupportRaw.trim()
+        ? directSupportRaw.trim()
+        : null;
+    if (!supportTextMarkdown && supportRefIdRaw !== null && supportRefIdRaw !== undefined) {
+      const refKey = String(supportRefIdRaw).trim().toLowerCase();
+      if (refKey && sharedTextsById.has(refKey)) {
+        supportTextMarkdown = sharedTextsById.get(refKey) ?? null;
+      }
+    }
     const itemBoard = item.board ?? item.banca ?? rootBoard;
     const itemOrganization = item.organization ?? item.orgao ?? rootOrganization;
     const itemRole = item.role ?? item.cargo ?? rootRole;
@@ -330,6 +380,7 @@ function parseJsonQuestionBatch(
       subjectName,
       resolvedSubjectName,
       payload: {
+        supportTextMarkdown,
         statementMarkdown: statement,
         questionType,
         options,
@@ -573,8 +624,13 @@ export const httpApi: CursouConApi = {
         }),
       },
     ),
-  finishStudySession: async (request): Promise<FinishStudySessionResult> =>
-    httpRequest<FinishStudySessionResult>(
+  finishStudySession: async (request): Promise<FinishStudySessionResult> => {
+    const ext = request as typeof request & {
+      autoScheduleReviews?: boolean;
+      pagesRead?: number | null;
+      videoLessonsCount?: number | null;
+    };
+    return httpRequest<FinishStudySessionResult>(
       `/api/studies/sessions/${encodeURIComponent(request.sessionId)}/finish`,
       {
         method: "POST",
@@ -588,9 +644,13 @@ export const httpApi: CursouConApi = {
           summaryMarkdown: request.summaryMarkdown,
           nextSteps: request.nextSteps,
           reviewOn: request.reviewOn,
+          ...(ext.autoScheduleReviews !== undefined ? { autoScheduleReviews: ext.autoScheduleReviews } : {}),
+          ...(ext.pagesRead !== undefined ? { pagesRead: ext.pagesRead } : {}),
+          ...(ext.videoLessonsCount !== undefined ? { videoLessonsCount: ext.videoLessonsCount } : {}),
         }),
       },
-    ),
+    );
+  },
   completeStudyReview: async (request): Promise<CompleteStudyReviewResult> =>
     httpRequest<CompleteStudyReviewResult>(
       `/api/studies/reviews/${encodeURIComponent(request.reviewId)}/complete`,
@@ -608,6 +668,34 @@ export const httpApi: CursouConApi = {
   // Progress & Gamification
   getStudyProgress: async (request): Promise<StudyProgressSummary> =>
     httpRequest<StudyProgressSummary>(`/api/progress?asOfDate=${encodeURIComponent(request.asOfDate)}`),
+  getStudyProgressWithPeriod: async (
+    asOfDate: string,
+    periodDays: 7 | 30 | 90 | "all",
+  ): Promise<StudyProgressSummary & { periodAnalytics?: ProgressPeriodAnalytics }> =>
+    httpRequest<StudyProgressSummary & { periodAnalytics?: ProgressPeriodAnalytics }>(
+      `/api/progress?asOfDate=${encodeURIComponent(asOfDate)}&periodDays=${encodeURIComponent(String(periodDays))}`,
+    ),
+  getStudyRoutine: async (): Promise<StudyRoutineSettings> =>
+    httpRequest<StudyRoutineSettings>("/api/study-routine"),
+  saveStudyRoutine: async (request: Partial<StudyRoutineSettings>): Promise<StudyRoutineSettings> =>
+    httpRequest<StudyRoutineSettings>("/api/study-routine", {
+      method: "PUT",
+      body: JSON.stringify(request),
+    }),
+  getExternalSimulations: async (): Promise<ExternalSimulationSummary[]> =>
+    httpRequest<ExternalSimulationSummary[]>("/api/simulations/external"),
+  createExternalSimulation: async (
+    request: CreateExternalSimulationRequest,
+  ): Promise<ExternalSimulationSummary> =>
+    httpRequest<ExternalSimulationSummary>("/api/simulations/external", {
+      method: "POST",
+      body: JSON.stringify(request),
+    }),
+  deleteExternalSimulation: async (id: string): Promise<void> => {
+    await httpRequest(`/api/simulations/external/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+  },
   getGamificationOverview: async (asOfDate?: string): Promise<GamificationOverview> =>
     httpRequest<GamificationOverview>(
       `/api/progress/gamification${asOfDate ? `?asOf=${encodeURIComponent(asOfDate)}` : ""}`,

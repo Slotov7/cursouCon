@@ -9,11 +9,11 @@ describe("shared/api runtime & httpApi", () => {
     vi.restoreAllMocks();
   });
 
-  it("sempre opera em modo web/PWA e resolve baseUrl same-origin em produção", () => {
+  it("sempre opera em modo web/PWA e resolve baseUrl same-origin por padrão", () => {
     expect(getRuntimeMode()).toBe("web");
     expect(isWebRuntime()).toBe(true);
     expect(resolveApiBaseUrl("", false)).toBe("");
-    expect(resolveApiBaseUrl("", true)).toBe("http://localhost:3001");
+    expect(resolveApiBaseUrl("", true)).toBe("");
     expect(resolveApiBaseUrl("https://api.cursoucon.app", false)).toBe("https://api.cursoucon.app");
   });
 
@@ -287,5 +287,49 @@ describe("shared/api runtime & httpApi", () => {
     const discursiveBody = JSON.parse(String(fetchSpy.mock.calls[1]?.[1]?.body)) as Record<string, unknown>;
     expect("questionId" in discursiveBody).toBe(false);
     expect(discursiveBody.selfAssessment).toBe("strong");
+  });
+
+  it("importQuestionsText resolve textoId (textos compartilhados) e textoApoio em supportTextMarkdown", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ preparations: [], subjects: [], subjectCoverage: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify([{ id: "q-1" }, { id: "q-2" }]), {
+          status: 201,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+
+    await httpApi.importQuestionsText(
+      JSON.stringify({
+        textos: [{ id: "T1", titulo: "Texto I", conteudo: "Parágrafo base." }],
+        questoes: [
+          {
+            tipo: "certo_errado",
+            textoId: "T1",
+            enunciado: "Item sobre o texto I.",
+            gabarito: "Certo",
+          },
+          {
+            tipo: "certo_errado",
+            textoApoio: "Texto exclusivo da questão 2.",
+            enunciado: "Item sobre o texto 2.",
+            gabarito: "Errado",
+          },
+        ],
+      }),
+      "prova-teste.json",
+    );
+
+    const batchBody = JSON.parse(String(fetchSpy.mock.calls[1]?.[1]?.body)) as {
+      questions: Array<{ supportTextMarkdown?: string | null }>;
+    };
+    expect(batchBody.questions[0]?.supportTextMarkdown).toBe("**Texto I**\n\nParágrafo base.");
+    expect(batchBody.questions[1]?.supportTextMarkdown).toBe("Texto exclusivo da questão 2.");
   });
 });
