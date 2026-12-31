@@ -1,6 +1,8 @@
 export type TourViewId =
   | "today"
   | "plan"
+  | "cycle"
+  | "notice"
   | "materials"
   | "practice"
   | "flashcards"
@@ -26,10 +28,10 @@ export const ONBOARDING_STEPS: readonly OnboardingStep[] = [
   {
     id: "welcome",
     eyebrow: "Bem-vindo ao CursouCon",
-    title: "Seu ciclo de estudos em um só lugar",
+    title: "Sua preparação sincronizada em um só lugar",
     description:
-      "Aqui você organiza o edital, estuda com cronômetro e materiais, resolve questões e acompanha revisões. Seus dados ficam sincronizados na sua conta e acessíveis no PC ou celular via PWA.",
-    tip: "Dica: use Ctrl + K a qualquer momento para saltar rápido entre telas.",
+      "Organize disciplinas, estude com cronômetro líquido, revise automaticamente (1 · 7 · 30 dias), pratique questões e acompanhe seu desempenho. Tudo fica salvo na sua conta no banco de dados e sincroniza entre PC, celular e tablet.",
+    tip: "Dica: use Ctrl + K para saltar rápido entre telas e o botão « no topo da sidebar para ganhar mais espaço.",
     targetView: "today",
     targetSelector: '[data-tour="today-hero-cta"]',
     actionLabel: "Ir para Hoje",
@@ -37,47 +39,47 @@ export const ONBOARDING_STEPS: readonly OnboardingStep[] = [
   },
   {
     id: "plan",
-    eyebrow: "Passo 1 · Plano de estudo",
-    title: "Cadastre seu concurso e disciplinas",
+    eyebrow: "Passo 1 · Disciplinas",
+    title: "Cadastre matérias ou importe um edital pronto",
     description:
-      "Adicione o concurso que você vai prestar, crie suas disciplinas manualmente ou use a extração assistida de edital em PDF. Se quiser, monte seu ciclo ou veja a agenda semanal.",
-    tip: "Você não precisa preencher tudo agora: basta 1 concurso e 1 disciplina para começar.",
+      "Digite uma disciplina na barra rápida ou use Modelos prontos (INSS, PF, PRF, Tribunais, Receita, OAB, ENEM) em 1 clique. Clique em qualquer disciplina para abrir o Hub completo dela com assuntos, questões, materiais, notas e flashcards.",
+    tip: "Você não precisa configurar concurso nem pesos antes: basta adicionar a primeira disciplina.",
     targetView: "plan",
     targetSelector: '[data-tour="nav-plan"]',
-    actionLabel: "Abrir Plano de estudo",
+    actionLabel: "Abrir Disciplinas",
     relatedViews: ["plan"],
   },
   {
     id: "today",
-    eyebrow: "Passo 2 · Tela Hoje",
-    title: "Abra Hoje e clique em Começar",
+    eyebrow: "Passo 2 · Hoje e Rotina",
+    title: "Estude agora ou fixe sua rotina semanal",
     description:
-      "A tela Hoje mostra o que estudar agora, suas revisões vencidas e o cronômetro com Pomodoro. Se o dia apertar, você pode adaptar o plano para menos tempo sem perder o histórico.",
-    tip: "Pausas não entram no tempo estudado e o progresso é salvo automaticamente.",
+      "Na tela Hoje você pode clicar em Estudar agora para disparar o cronômetro na hora, ou configurar sua Rotina semanal (Seg–Dom) para cada matéria aparecer automaticamente no dia certo. Ao concluir, as revisões espaçadas são agendadas sozinhas.",
+    tip: "O Pomodoro funciona com qualquer tempo digitado (ex.: 40 min) e pausa/retoma sem misturar pausas nas horas líquidas.",
     targetView: "today",
     targetSelector: '[data-tour="nav-today"]',
     actionLabel: "Ver tela Hoje",
     relatedViews: ["today"],
   },
   {
-    id: "materials",
-    eyebrow: "Passo 3 · Materiais e Notas",
-    title: "Guarde apostilas, PDFs e resumos",
+    id: "cycle-notice",
+    eyebrow: "Passo 3 · Ciclo e Edital",
+    title: "Ciclo contínuo e extração de edital em PDF",
     description:
-      "Importe PDFs para dentro do espaço: eles continuam abrindo mesmo se você apagar o arquivo original. O leitor integrado lembra a página em que você parou e mantém suas notas ao lado.",
-    tip: "Você pode vincular o mesmo material a vários assuntos sem duplicar o arquivo.",
-    targetView: "materials",
-    targetSelector: '[data-tour="nav-materials"]',
-    actionLabel: "Abrir Materiais",
-    relatedViews: ["materials"],
+      "Em Ciclo você monta sua rotação contínua de estudos com o Gerador rápido por nível de conhecimento (0–10). Em Edital você registra regras da prova, pesos por disciplina e extrai o Conteúdo Programático direto de um PDF.",
+    tip: "Na Biblioteca você também centraliza links de aulas, apostilas e anotações ligadas às disciplinas.",
+    targetView: "cycle",
+    targetSelector: '[data-tour="nav-cycle"]',
+    actionLabel: "Abrir Ciclo",
+    relatedViews: ["cycle", "notice", "materials"],
   },
   {
     id: "practice",
-    eyebrow: "Passo 4 · Questões, Cartões e Simulados",
-    title: "Pratique e transforme erros em revisão",
+    eyebrow: "Passo 4 · Treino",
+    title: "Questões, Simulados e Flashcards",
     description:
-      "Resolva questões objetivas ou discursivas, monte simulados e use o Caderno de Erros. Sempre que errar ou acertar com dúvida, crie um cartão de revisão (flashcard) em um clique.",
-    tip: "Cartões de revisão e questões funcionam 100% offline.",
+      "Em Questões resolva baterias Objetivas ou Discursivas com atalhos de teclado e Caderno de Erros. Em Simulados faça provas cronometradas ou registre simulados externos com curva de evolução. Em Flashcards revise com repetição espaçada.",
+    tip: "Ative o envio automático de erros ao Caderno de Erros em Configurações para nunca perder uma questão difícil.",
     targetView: "practice",
     targetSelector: '[data-tour="nav-practice"]',
     actionLabel: "Abrir Questões",
@@ -85,14 +87,14 @@ export const ONBOARDING_STEPS: readonly OnboardingStep[] = [
   },
   {
     id: "progress",
-    eyebrow: "Passo 5 · Progresso, Explorar e Backups",
-    title: "Acompanhe sua evolução e proteja seus dados",
+    eyebrow: "Passo 5 · Desempenho, Concursos e Configurações",
+    title: "Acompanhe metas, prazos e personalize o app",
     description:
-      "Em Progresso você vê tempo líquido, acertos por assunto, conquistas semanais e exporta relatórios CSV. No menu Explorar você busca novos concursos e configura seu perfil de interesse.",
-    tip: "Use o botão de backup no topo para guardar uma cópia segura dos seus estudos.",
+      "Em Desempenho filtre por 7d, 30d, 90d ou Tudo para ver horas líquidas, eficiência, distribuição por categoria (Teoria, Questões, Revisão, Lei seca) e metas. Em Concursos acompanhe prazos e em Configurações ajuste metas, revisões e tema com prévia ao vivo.",
+    tip: "Todas as suas configurações e progresso ficam salvos na conta — basta fazer login em outro aparelho para continuar.",
     targetView: "progress",
-    targetSelector: '[data-tour="header-data-actions"]',
-    actionLabel: "Ver Progresso",
+    targetSelector: '[data-tour="nav-progress"]',
+    actionLabel: "Ver Desempenho",
     relatedViews: ["progress", "explore", "settings"],
   },
 ];

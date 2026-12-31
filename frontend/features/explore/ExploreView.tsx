@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { FiPlus, FiRefreshCw, FiSearch, FiSliders, FiStar } from "react-icons/fi";
+import { toast } from "sonner";
 import {
   createPreparation,
   getDesktopErrorMessage,
@@ -115,6 +117,8 @@ export function ExploreView({ refreshKey, timezone, onDataChanged, onOpenPlan }:
   const [retryVersion, setRetryVersion] = useState(0);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<ContestFilter>("all");
+  const [activeTab, setActiveTab] = useState<"saved" | "online">("saved");
+  const [showProfilePanel, setShowProfilePanel] = useState(false);
   const [onlineFilters, setOnlineFilters] = useState<OnlineContestFilters>(EMPTY_ONLINE_FILTERS);
   const [form, setForm] = useState<ContestFormState>(EMPTY_FORM);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -125,13 +129,17 @@ export function ExploreView({ refreshKey, timezone, onDataChanged, onOpenPlan }:
   const [pendingOnlineNoticeId, setPendingOnlineNoticeId] = useState<string | null>(null);
   const [isRefreshingOnline, setIsRefreshingOnline] = useState(false);
   const [pendingNoticeId, setPendingNoticeId] = useState<string | null>(null);
-  const [noticeError, setNoticeError] = useState<string | null>(null);
+  const setNoticeError = (msg: string | null) => {
+    if (msg) toast.error(msg);
+  };
   const [conversion, setConversion] = useState<OnlineConversionFormState | null>(null);
   const [conversionError, setConversionError] = useState<string | null>(null);
   const [duplicatePreparation, setDuplicatePreparation] = useState<PreparationSummary | null>(null);
   const [duplicateAcknowledged, setDuplicateAcknowledged] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
+  const setMessage = (msg: string | null) => {
+    if (msg) toast.success(msg);
+  };
   const [isConverting, setIsConverting] = useState(false);
   const [interestProfile, setInterestProfile] = useState<InterestProfile | null>(null);
   const [isInterestLoading, setIsInterestLoading] = useState(true);
@@ -571,27 +579,52 @@ export function ExploreView({ refreshKey, timezone, onDataChanged, onOpenPlan }:
 
   return (
     <div className="grid gap-6">
-      <section className="glass-hero relative overflow-hidden rounded-3xl border border-white/12 p-6 text-white shadow-xl lg:p-8">
-        <div className="relative z-10 grid max-w-3xl gap-4">
-          <div className="flex flex-wrap items-center gap-3">
-            <span className="rounded-full border border-blue-400/30 bg-blue-500/20 px-3 py-1 text-xs font-bold uppercase tracking-wider text-blue-300">
-              Acompanhamento local
-            </span>
-            <span className="text-xs font-medium text-slate-300/85">
-               Cadastro manual e busca online
-            </span>
-          </div>
-          <div>
-            <h2 className="font-heading text-2xl font-bold leading-tight tracking-tight text-white lg:text-3xl">
+      <section className="rounded-2xl border border-line bg-card p-5 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="min-w-0">
+            <h2 className="font-heading text-xl font-extrabold tracking-tight text-ink">
               Concursos e oportunidades
             </h2>
-            <p className="mt-2 max-w-2xl text-sm leading-relaxed text-slate-200/85">
-              Salve concursos para acompanhar prazos ou busque oportunidades recentes.
+            <p className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted">
+              <span>{contests.length} {contests.length === 1 ? "salvo" : "salvos"}</span>
+              <span>· {favoriteCount} {favoriteCount === 1 ? "favorito" : "favoritos"}</span>
+              <span>· {openRegistrations} {openRegistrations === 1 ? "inscrição aberta" : "inscrições abertas"}</span>
+              {onlineSnapshot?.source.lastSuccessfulAt && (
+                <span>· Última busca: {formatDateTime(onlineSnapshot.source.lastSuccessfulAt)}</span>
+              )}
             </p>
           </div>
-          <button type="button" onClick={openNewContestForm} className={buttonPrimaryClass}>
-            + Cadastrar concurso
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={openNewContestForm}
+              className={`${buttonPrimaryClass} inline-flex items-center gap-1.5 text-xs`}
+            >
+              <FiPlus className="size-3.5" aria-hidden="true" />
+              <span>Cadastrar concurso</span>
+            </button>
+            <button
+              type="button"
+              className={`${buttonSecondaryClass} inline-flex items-center gap-1.5 text-xs`}
+              onClick={() => {
+                setActiveTab("online");
+                void handleRefreshOnline();
+              }}
+              disabled={isRefreshingOnline || isOnlineLoading}
+            >
+              <FiRefreshCw className={`size-3.5 ${isRefreshingOnline ? "animate-spin" : ""}`} aria-hidden="true" />
+              <span>{isRefreshingOnline ? "Buscando..." : "Buscar online"}</span>
+            </button>
+            <button
+              type="button"
+              aria-expanded={showProfilePanel}
+              className={`${buttonQuietClass} inline-flex items-center gap-1.5 border border-line text-xs`}
+              onClick={() => setShowProfilePanel((open) => !open)}
+            >
+              <FiSliders className="size-3.5" aria-hidden="true" />
+              <span>{showProfilePanel ? "Fechar perfil" : "Perfil"}</span>
+            </button>
+          </div>
         </div>
       </section>
 
@@ -603,52 +636,20 @@ export function ExploreView({ refreshKey, timezone, onDataChanged, onOpenPlan }:
           </button>
         </div>
       )}
-      <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-blue-500/25 bg-blue-500/5 p-4" aria-labelledby="online-source-title">
-        <div className="min-w-0">
-          <Eyebrow>Busca online</Eyebrow>
-          <h3 id="online-source-title" className="mt-1 font-heading text-base font-bold text-ink">Concursos encontrados online</h3>
-          <p className="mt-1 text-xs leading-relaxed text-muted">
-            {onlineSnapshot?.source.lastSuccessfulAt
-              ? `Última busca: ${formatDateTime(onlineSnapshot.source.lastSuccessfulAt)}.`
-              : "Ainda não há resultados. Faça uma busca para conferir oportunidades recentes."}
-          </p>
-          {onlineError && <p className="mt-2 text-xs text-red-600" role="alert">Não foi possível buscar agora. Os resultados anteriores continuam disponíveis: {onlineError}</p>}
-        </div>
-        <button type="button" className={buttonSecondaryClass} onClick={() => void handleRefreshOnline()} disabled={isRefreshingOnline || isOnlineLoading}>
-          {isRefreshingOnline ? "Buscando concursos..." : "Buscar concursos"}
-        </button>
-      </section>
-      <InterestProfilePanel
-        profile={interestProfile}
-        isLoading={isInterestLoading}
-        isSaving={isInterestSaving}
-        error={interestError}
-        onSave={handleSaveInterestProfile}
-      />
-      {noticeError && <p className="rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-xs text-red-600" role="alert">{noticeError}</p>}
-      {message && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-4 text-xs font-medium text-emerald-700 dark:text-emerald-300" role="status">
-          <span>{message}</span>
-          <div className="flex items-center gap-2">
-            {createdPreparationName && onOpenPlan && (
-              <button
-                type="button"
-                className={`${buttonPrimaryClass} min-h-8 px-3 py-1 text-xs`}
-                onClick={() => {
-                  setCreatedPreparationName(null);
-                  onOpenPlan();
-                }}
-              >
-                Ir para o Plano →
-              </button>
-            )}
-            <button type="button" className="font-bold" onClick={() => { setMessage(null); setCreatedPreparationName(null); }} aria-label="Fechar mensagem">
-              ×
-            </button>
-          </div>
-        </div>
+      {onlineError && (
+        <p className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-600" role="alert">
+          Não foi possível buscar oportunidades online agora: {onlineError}
+        </p>
       )}
-
+      {showProfilePanel && (
+        <InterestProfilePanel
+          profile={interestProfile}
+          isLoading={isInterestLoading}
+          isSaving={isInterestSaving}
+          error={interestError}
+          onSave={handleSaveInterestProfile}
+        />
+      )}
       {upcomingAlerts.length > 0 && (
         <section className="grid gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/5 p-5" aria-labelledby="contest-alerts-title">
           <div>
@@ -836,23 +837,72 @@ export function ExploreView({ refreshKey, timezone, onDataChanged, onOpenPlan }:
         </section>
       )}
 
-      <label className={`${fieldClass} rounded-2xl border border-line bg-card p-4`}>
-        Buscar em oportunidades online e concursos salvos
-        <input className={inputClass} type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Ex.: Analista de TI" />
-      </label>
-
-      <details className="rounded-2xl border border-line bg-card shadow-xs" aria-label="Resumo de oportunidades">
-        <summary className="cursor-pointer list-none p-4 text-xs font-semibold text-muted">
-          Resumo de oportunidades{!isLoading && !error ? ` · ${contests.length} concursos · ${favoriteCount} favoritos · ${openRegistrations} inscrições abertas` : ""}
-        </summary>
-        <div className="grid grid-cols-1 gap-3 border-t border-line p-4 sm:grid-cols-3">
-          <SummaryCard label="Concursos cadastrados" value={isLoading || error ? "—" : contests.length} detail="Registros locais" />
-          <SummaryCard label="Favoritos" value={isLoading || error ? "—" : favoriteCount} detail="Acompanhados por você" />
-          <SummaryCard label="Inscrições abertas" value={isLoading || error ? "—" : openRegistrations} detail="Conforme situação informada" />
+      {/* Barra unificada: Abas + Busca */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-card p-2.5 shadow-xs">
+        <div className="flex flex-wrap items-center gap-1" role="tablist" aria-label="Visualização de concursos">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "saved" && filter === "all"}
+            onClick={() => {
+              setActiveTab("saved");
+              setFilter("all");
+            }}
+            className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+              activeTab === "saved" && filter === "all"
+                ? "bg-blue-600 text-white shadow-xs"
+                : "text-muted hover:bg-paper hover:text-ink"
+            }`}
+          >
+            Meus concursos ({contests.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "saved" && filter === "favorites"}
+            onClick={() => {
+              setActiveTab("saved");
+              setFilter("favorites");
+            }}
+            className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+              activeTab === "saved" && filter === "favorites"
+                ? "bg-amber-500/20 text-amber-600 dark:text-amber-300 shadow-xs"
+                : "text-muted hover:bg-paper hover:text-ink"
+            }`}
+          >
+            <FiStar className="size-3.5" aria-hidden="true" />
+            <span>Favoritos ({favoriteCount})</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "online"}
+            onClick={() => setActiveTab("online")}
+            className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+              activeTab === "online"
+                ? "bg-blue-600 text-white shadow-xs"
+                : "text-muted hover:bg-paper hover:text-ink"
+            }`}
+          >
+            Oportunidades online ({visibleOnlineContests.length})
+          </button>
         </div>
-      </details>
 
-      <section className="glass-card grid gap-4 rounded-2xl p-5 shadow-xs lg:p-6" aria-labelledby="online-contest-list-title">
+        <div className="relative min-w-56 flex-1 sm:max-w-xs">
+          <FiSearch className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-muted" aria-hidden="true" />
+          <input
+            aria-label="Buscar concursos e oportunidades"
+            className={`${inputClass} min-h-9 pl-9 text-xs`}
+            type="search"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="Buscar órgão, cargo ou banca..."
+          />
+        </div>
+      </div>
+
+      {activeTab === "online" && (
+      <section className="rounded-2xl border border-line bg-card grid gap-4 p-5 shadow-xs" aria-labelledby="online-contest-list-title">
         <div className="flex flex-wrap items-end justify-between gap-3 border-b border-line pb-4">
           <div>
             <Eyebrow>Resultados da fonte</Eyebrow>
@@ -991,28 +1041,24 @@ export function ExploreView({ refreshKey, timezone, onDataChanged, onOpenPlan }:
           </div>
         )}
       </section>
+      )}
 
-      <section className="glass-card grid gap-4 rounded-2xl p-5 shadow-xs lg:p-6" aria-labelledby="contest-list-title">
-        <div className="flex flex-wrap items-end justify-between gap-3 border-b border-line pb-4">
+      {activeTab === "saved" && (
+      <section className="rounded-2xl border border-line bg-card grid gap-4 p-5 shadow-xs" aria-labelledby="contest-list-title">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-3">
           <div>
-            <Eyebrow>Oportunidades salvas</Eyebrow>
-            <h3 id="contest-list-title" className="mt-1 font-heading text-lg font-bold text-ink">Meus concursos</h3>
+            <h3 id="contest-list-title" className="font-heading text-base font-bold text-ink">
+              {filter === "favorites" ? "Concursos favoritos" : "Meus concursos salvos"}
+            </h3>
           </div>
           <span className="text-xs font-semibold text-muted">{visibleContests.length} exibidos</span>
         </div>
 
-        <div className="flex justify-end">
-          <div className="flex items-end gap-1 rounded-xl border border-line bg-paper p-1" role="group" aria-label="Filtrar concursos">
-            <button type="button" className={`min-h-9 rounded-lg px-3 text-xs font-semibold ${filter === "all" ? "bg-card text-ink shadow-xs" : "text-muted"}`} aria-pressed={filter === "all"} onClick={() => setFilter("all")}>Todos</button>
-            <button type="button" className={`min-h-9 rounded-lg px-3 text-xs font-semibold ${filter === "favorites" ? "bg-amber-500/15 text-amber-700 dark:text-amber-300 shadow-xs" : "text-muted"}`} aria-pressed={filter === "favorites"} onClick={() => setFilter("favorites")}>★ Favoritos</button>
-          </div>
-        </div>
-
         {isLoading ? (
-          <p className="rounded-xl border border-dashed border-line p-8 text-center text-sm text-muted" aria-live="polite">Carregando concursos locais...</p>
+          <p className="rounded-xl border border-dashed border-line p-8 text-center text-sm text-muted" aria-live="polite">Carregando seus concursos...</p>
         ) : error ? (
           <p className="rounded-xl border border-dashed border-line p-8 text-center text-sm text-muted">
-            Não foi possível carregar a lista. Tente novamente para consultar os registros locais.
+            Não foi possível carregar a lista. Tente novamente.
           </p>
         ) : visibleContests.length === 0 ? (
           <div className="rounded-xl border border-dashed border-line bg-paper p-8 text-center">
@@ -1042,16 +1088,7 @@ export function ExploreView({ refreshKey, timezone, onDataChanged, onOpenPlan }:
           </div>
         )}
       </section>
-    </div>
-  );
-}
-
-function SummaryCard({ label, value, detail }: { label: string; value: number | string; detail: string }) {
-  return (
-    <div className="glass-card rounded-2xl p-4 shadow-xs">
-      <p className="text-xs font-semibold text-muted">{label}</p>
-      <p className="mt-1 font-heading text-xl font-extrabold tabular-nums text-ink">{value}</p>
-      <p className="mt-2 text-[11px] text-muted">{detail}</p>
+      )}
     </div>
   );
 }
@@ -1105,7 +1142,12 @@ function ContestCard({
             aria-pressed={contest.isFavorite}
             aria-label={contest.isFavorite ? `Remover ${contest.name} dos favoritos` : `Favoritar ${contest.name}`}
           >
-            {isFavoritePending ? "Salvando..." : contest.isFavorite ? "★ Favorito" : "☆ Favoritar"}
+            {isFavoritePending ? "Salvando..." : (
+              <span className="inline-flex items-center gap-1">
+                <FiStar className={`size-3.5 ${contest.isFavorite ? "fill-current" : ""}`} aria-hidden="true" />
+                <span>{contest.isFavorite ? "Favorito" : "Favoritar"}</span>
+              </span>
+            )}
           </button>
           <button type="button" className={`${buttonSecondaryClass} min-h-9 px-3 text-xs`} onClick={onEdit}>Editar</button>
         </div>
@@ -1190,7 +1232,12 @@ function OnlineContestCard({
           aria-pressed={opportunity.isFavorite}
           aria-label={opportunity.isFavorite ? `Remover ${opportunity.name} dos favoritos` : `Favoritar ${opportunity.name}`}
         >
-          {isFavoritePending ? "Salvando..." : opportunity.isFavorite ? "★ Favorito" : "☆ Favoritar"}
+          {isFavoritePending ? "Salvando..." : (
+            <span className="inline-flex items-center gap-1">
+              <FiStar className={`size-3.5 ${opportunity.isFavorite ? "fill-current" : ""}`} aria-hidden="true" />
+              <span>{opportunity.isFavorite ? "Favorito" : "Favoritar"}</span>
+            </span>
+          )}
         </button>
       </div>
       <dl className="mt-4 grid gap-3 border-t border-line pt-4 sm:grid-cols-4">

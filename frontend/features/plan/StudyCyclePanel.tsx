@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { toast } from "sonner";
+import { FiCheck, FiZap } from "react-icons/fi";
 import {
   advanceStudyCycle,
   getDesktopErrorMessage,
@@ -63,8 +65,12 @@ export function StudyCyclePanel({
   const [cycleDirty, setCycleDirty] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isAdvancing, setIsAdvancing] = useState(false);
-  const [operationError, setOperationError] = useState<string | null>(null);
-  const [savedMessage, setSavedMessage] = useState<string | null>(null);
+  const setOperationError = (msg: string | null) => {
+    if (msg) toast.error(msg);
+  };
+  const setSavedMessage = (msg: string | null) => {
+    if (msg) toast.success(msg);
+  };
   const [isWeightProposalOpen, setIsWeightProposalOpen] = useState(false);
   const [viewMode, setViewMode] = useState<"cycle" | "weekly">("cycle");
   const [isQuickGeneratorOpen, setIsQuickGeneratorOpen] = useState(false);
@@ -294,10 +300,17 @@ export function StudyCyclePanel({
           {subjects.length > 0 && (
             <button
               type="button"
-              className={`${buttonSecondaryClass} min-h-9 px-3 py-1.5 text-xs`}
+              className={`${buttonSecondaryClass} inline-flex min-h-9 items-center gap-1.5 px-3 py-1.5 text-xs`}
               onClick={() => setIsQuickGeneratorOpen((open) => !open)}
             >
-              {isQuickGeneratorOpen ? "Fechar gerador" : "⚡ Gerador rápido"}
+              {isQuickGeneratorOpen ? (
+                "Fechar gerador"
+              ) : (
+                <>
+                  <FiZap className="size-3.5 shrink-0" aria-hidden="true" />
+                  <span>Gerador rápido</span>
+                </>
+              )}
             </button>
           )}
         </div>
@@ -396,14 +409,9 @@ export function StudyCyclePanel({
         </div>
       )}
 
-      {(error || operationError) && (
+      {error && (
         <p className="mt-4 rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-600" role="alert">
-          {operationError ?? error}
-        </p>
-      )}
-      {savedMessage && (
-        <p className="mt-4 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-700" role="status">
-          {savedMessage}
+          {error}
         </p>
       )}
 
@@ -580,7 +588,7 @@ export function StudyCyclePanel({
                   }`}
                 >
                   <span className={`flex size-6 items-center justify-center rounded-full font-mono text-[10px] font-bold ${isDoneInCycle ? "bg-emerald-600 text-white" : isCurrentInCycle ? "bg-blue-600 text-white" : "bg-paper-deep text-muted"}`}>
-                    {isDoneInCycle ? "✓" : index + 1}
+                    {isDoneInCycle ? <FiCheck className="size-3.5" aria-hidden="true" /> : index + 1}
                   </span>
                   <select
                     className={`${selectClass} min-w-0 py-1.5 text-xs`}

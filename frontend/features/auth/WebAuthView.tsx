@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { FiEye, FiEyeOff } from "react-icons/fi";
 import { api, type AuthUser } from "../../shared/api";
 import {
   BrandLockup,
@@ -22,6 +23,7 @@ export function WebAuthView({ theme, onToggleTheme, onAuthenticated }: WebAuthVi
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -99,17 +101,33 @@ export function WebAuthView({ theme, onToggleTheme, onAuthenticated }: WebAuthVi
           </label>
           <label className={fieldClass}>
             Senha
-            <input
-              className={inputClass}
-              type="password"
-              required
-              minLength={6}
-              autoComplete={mode === "login" ? "current-password" : "new-password"}
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-              placeholder="Mínimo 6 caracteres"
-              disabled={isSubmitting}
-            />
+            <div className="relative">
+              <input
+                className={`${inputClass} pr-11`}
+                type={showPassword ? "text" : "password"}
+                required
+                minLength={6}
+                autoComplete={mode === "login" ? "current-password" : "new-password"}
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                placeholder="Mínimo 6 caracteres"
+                disabled={isSubmitting}
+              />
+              <button
+                type="button"
+                className="absolute inset-y-0 right-1.5 my-auto inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                onClick={() => setShowPassword((current) => !current)}
+                aria-label={showPassword ? "Ocultar senha" : "Mostrar senha"}
+                aria-pressed={showPassword}
+                disabled={isSubmitting}
+              >
+                {showPassword ? (
+                  <FiEyeOff className="size-4" aria-hidden="true" />
+                ) : (
+                  <FiEye className="size-4" aria-hidden="true" />
+                )}
+              </button>
+            </div>
           </label>
 
           <button type="submit" className={`${buttonPrimaryClass} mt-1 w-full`} disabled={isSubmitting}>

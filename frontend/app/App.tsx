@@ -1,4 +1,6 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactElement } from "react";
+import { FiAlertCircle, FiAlertTriangle, FiCheckCircle, FiChevronsLeft, FiChevronsRight, FiFileText, FiInfo, FiLogOut, FiMoon, FiRepeat, FiSun } from "react-icons/fi";
+import { Toaster } from "sonner";
 import { api, isWebRuntime, type AppPreferences, type AuthUser, type DailyPlan, type StudyPlan, type WorkspaceSummary } from "../shared/api";
 import { WebAuthView } from "../features/auth/WebAuthView";
 import { useThemePreference } from "../shared/ui/theme";
@@ -20,7 +22,6 @@ const FlashcardsView = lazy(() => import("../features/flashcards/FlashcardsView"
 import { OnboardingTour } from "../shared/ui/OnboardingTour";
 import {
   initialStepIndexForView,
-  markOnboardingTourSeen,
 } from "../shared/ui/onboardingSteps";
 
 import {
@@ -39,7 +40,7 @@ import {
   ThemeToggle,
 } from "../shared/ui/primitives";
 
-type ViewId = "today" | "plan" | "materials" | "practice" | "flashcards" | "discursive" | "simulations" | "progress" | "explore" | "settings";
+type ViewId = "today" | "plan" | "cycle" | "notice" | "materials" | "practice" | "flashcards" | "discursive" | "simulations" | "progress" | "explore" | "settings";
 type PlanEntryAction = "preparation" | "subject" | "task";
 
 const navigation: Array<{
@@ -49,32 +50,64 @@ const navigation: Array<{
   badge?: string;
   icon: (props: { className?: string }) => ReactElement;
 }> = [
-  { id: "today", label: "Hoje", note: "sua próxima ação", icon: IconToday },
-  { id: "plan", label: "Plano de estudo", note: "organize o que estudar", icon: IconPlan },
-  { id: "progress", label: "Progresso", note: "acompanhe seus estudos", icon: IconProgress },
-  { id: "materials", label: "Materiais", note: "apostilas & pdfs", icon: IconMaterials },
-  { id: "practice", label: "Questões", note: "pratique questões", icon: IconPractice },
-  { id: "flashcards", label: "Cartões de revisão", note: "revise o que estudou", icon: IconFlashcards },
-  { id: "discursive", label: "Questões discursivas", note: "pratique respostas abertas", icon: IconWriting },
-  { id: "simulations", label: "Simulados", note: "treine com uma prova", icon: IconSimulation },
-  { id: "explore", label: "Explorar", note: "concursos e prazos", icon: IconExplore },
+  { id: "today", label: "Hoje", note: "cronômetro, rotina do dia e revisões", icon: IconToday },
+  { id: "plan", label: "Disciplinas", note: "suas matérias, assuntos e hub de estudo", icon: IconPlan },
+  { id: "cycle", label: "Ciclo", note: "ciclo de estudos e distribuição semanal", icon: ({ className }) => <FiRepeat className={className} /> },
+  { id: "notice", label: "Edital", note: "regras da prova, pesos e extração de PDF", icon: ({ className }) => <FiFileText className={className} /> },
+  { id: "progress", label: "Desempenho", note: "horas líquidas, gráficos e metas", icon: IconProgress },
+  { id: "materials", label: "Biblioteca", note: "apostilas, PDFs, links e notas", icon: IconMaterials },
+  { id: "practice", label: "Questões", note: "objetivas, caderno de erros e discursivas", icon: IconPractice },
+  { id: "flashcards", label: "Flashcards", note: "cartões de revisão espaçada", icon: IconFlashcards },
+  { id: "discursive", label: "Discursivas", note: "questões abertas e redação", icon: IconWriting },
+  { id: "simulations", label: "Simulados", note: "provas cronometradas e simulados externos", icon: IconSimulation },
+  { id: "explore", label: "Concursos", note: "explorar oportunidades e prazos", icon: IconExplore },
   { id: "settings", label: "Configurações", note: "preferências e conta", icon: IconSettings },
 ];
 
-const practiceSubViews: Array<{ id: ViewId; label: string }> = [
-  { id: "practice", label: "Questões" },
-  { id: "simulations", label: "Simulados" },
-  { id: "flashcards", label: "Cartões de revisão" },
+const questionsSubViews: Array<{ id: ViewId; label: string }> = [
+  { id: "practice", label: "Objetivas" },
   { id: "discursive", label: "Discursivas" },
 ];
-const practiceSubViewIds = new Set<ViewId>(practiceSubViews.map((item) => item.id));
+const questionsSubViewIds = new Set<ViewId>(questionsSubViews.map((item) => item.id));
+
+const sidebarGroups: Array<{
+  title: string;
+  items: Array<(typeof navigation)[number]>;
+}> = [
+  {
+    title: "Rotina",
+    items: [
+      navigation.find((item) => item.id === "today")!,
+      navigation.find((item) => item.id === "plan")!,
+      navigation.find((item) => item.id === "cycle")!,
+    ],
+  },
+  {
+    title: "Treino",
+    items: [
+      navigation.find((item) => item.id === "practice")!,
+      navigation.find((item) => item.id === "simulations")!,
+      navigation.find((item) => item.id === "flashcards")!,
+    ],
+  },
+  {
+    title: "Gestão",
+    items: [
+      navigation.find((item) => item.id === "progress")!,
+      navigation.find((item) => item.id === "materials")!,
+      navigation.find((item) => item.id === "notice")!,
+      navigation.find((item) => item.id === "explore")!,
+    ],
+  },
+];
+
 const primaryNavigation = [
   navigation.find((item) => item.id === "today")!,
   navigation.find((item) => item.id === "plan")!,
-  navigation.find((item) => item.id === "materials")!,
-  { ...navigation.find((item) => item.id === "practice")!, label: "Praticar", note: "questões, simulados, cartões e discursivas" },
+  navigation.find((item) => item.id === "practice")!,
+  navigation.find((item) => item.id === "simulations")!,
   navigation.find((item) => item.id === "progress")!,
-  navigation.find((item) => item.id === "explore")!,
+  navigation.find((item) => item.id === "materials")!,
 ];
 
 const DEFAULT_APP_PREFERENCES: AppPreferences = {
@@ -230,82 +263,68 @@ export function App() {
     };
   }, [authChecked, authUser, webMode]);
 
-  if (!authChecked || isLoading) {
-    return <LoadingScreen />;
-  }
-
-  if (webMode && authError && !authUser) {
-    return (
-      <main className="grid min-h-screen place-items-center bg-paper px-6 text-center">
-        <div className="grid max-w-md justify-items-center gap-4 rounded-2xl border border-line bg-card p-6 shadow-xs">
-          <BrandMark large />
-          <h1 className="font-heading text-lg font-bold text-ink">Servidor indisponível</h1>
-          <p className="text-sm text-muted">{authError}</p>
-          <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-            <button
-              type="button"
-              onClick={() => window.location.reload()}
-              className="rounded-xl bg-blue-600 px-4 py-2 text-xs font-bold text-white hover:bg-blue-500 cursor-pointer"
-            >
-              Tentar novamente
-            </button>
-            <button
-              type="button"
-              onClick={() => setAuthError(null)}
-              className="rounded-xl border border-line bg-paper px-4 py-2 text-xs font-semibold text-ink hover:bg-card cursor-pointer"
-            >
-              Ir para login
-            </button>
-          </div>
+  const screen = !authChecked || isLoading ? (
+    <LoadingScreen />
+  ) : webMode && authError && !authUser ? (
+    <main className="grid min-h-screen place-items-center bg-paper px-6 text-center">
+      <div className="grid max-w-md justify-items-center gap-4 rounded-2xl border border-line bg-card p-6 shadow-xs">
+        <BrandMark large />
+        <h1 className="font-heading text-lg font-bold text-ink">Servidor indisponível</h1>
+        <p className="text-sm text-muted">{authError}</p>
+        <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="rounded-xl bg-blue-600 px-4 py-2 text-xs font-bold text-white hover:bg-blue-500 cursor-pointer"
+          >
+            Tentar novamente
+          </button>
+          <button
+            type="button"
+            onClick={() => setAuthError(null)}
+            className="rounded-xl border border-line bg-paper px-4 py-2 text-xs font-semibold text-ink hover:bg-card cursor-pointer"
+          >
+            Ir para login
+          </button>
         </div>
-      </main>
-    );
-  }
-
-  if (webMode && !authUser) {
-    return (
-      <WebAuthView
-        theme={theme}
-        onToggleTheme={handleToggleTheme}
-        onAuthenticated={(user) => {
-          setAuthUser(user);
-          setError(null);
-        }}
-      />
-    );
-  }
-
-  if (!workspace) {
-    return (
-      <main className="grid min-h-screen place-items-center bg-paper px-6 text-center">
-        <div className="grid max-w-md justify-items-center gap-4 rounded-2xl border border-line bg-card p-6 shadow-xs">
-          <BrandMark large />
-          <h1 className="font-heading text-lg font-bold text-ink">Não foi possível abrir seu espaço</h1>
-          <p className="text-sm text-muted">
-            {error || "Verifique se o servidor da API está rodando e tente novamente."}
-          </p>
-          <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-            <button
-              type="button"
-              onClick={() => window.location.reload()}
-              className="rounded-xl bg-blue-600 px-4 py-2 text-xs font-bold text-white hover:bg-blue-500 cursor-pointer"
-            >
-              Tentar novamente
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleLogout()}
-              className="rounded-xl border border-line bg-paper px-4 py-2 text-xs font-semibold text-ink hover:bg-card cursor-pointer"
-            >
-              Sair da conta
-            </button>
-          </div>
+      </div>
+    </main>
+  ) : webMode && !authUser ? (
+    <WebAuthView
+      theme={theme}
+      onToggleTheme={handleToggleTheme}
+      onAuthenticated={(user) => {
+        setAuthUser(user);
+        setError(null);
+      }}
+    />
+  ) : !workspace ? (
+    <main className="grid min-h-screen place-items-center bg-paper px-6 text-center">
+      <div className="grid max-w-md justify-items-center gap-4 rounded-2xl border border-line bg-card p-6 shadow-xs">
+        <BrandMark large />
+        <h1 className="font-heading text-lg font-bold text-ink">Não foi possível abrir seu espaço</h1>
+        <p className="text-sm text-muted">
+          {error || "Verifique se o servidor da API está rodando e tente novamente."}
+        </p>
+        <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="rounded-xl bg-blue-600 px-4 py-2 text-xs font-bold text-white hover:bg-blue-500 cursor-pointer"
+          >
+            Tentar novamente
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleLogout()}
+            className="rounded-xl border border-line bg-paper px-4 py-2 text-xs font-semibold text-ink hover:bg-card cursor-pointer"
+          >
+            Sair da conta
+          </button>
         </div>
-      </main>
-    );
-  }
-
-  return (
+      </div>
+    </main>
+  ) : (
     <AppShell
       key={workspace.workspaceId}
       activeView={activeView}
@@ -323,6 +342,32 @@ export function App() {
       }}
       onNavigate={setActiveView}
     />
+  );
+
+  return (
+    <>
+      <Toaster
+        theme={theme}
+        position="bottom-right"
+        offset={20}
+        duration={3200}
+        icons={{
+          success: <FiCheckCircle className="size-4 text-emerald-500" aria-hidden="true" />,
+          error: <FiAlertCircle className="size-4 text-red-500" aria-hidden="true" />,
+          warning: <FiAlertTriangle className="size-4 text-amber-500" aria-hidden="true" />,
+          info: <FiInfo className="size-4 text-blue-500" aria-hidden="true" />,
+        }}
+        toastOptions={{
+          classNames: {
+            toast:
+              "!rounded-2xl !border !border-line !bg-card !text-ink !shadow-xl !px-4 !py-3 !gap-3",
+            title: "!text-xs !font-bold !text-ink",
+            description: "!text-[11px] !text-muted !leading-snug",
+          },
+        }}
+      />
+      {screen}
+    </>
   );
 }
 
@@ -386,8 +431,8 @@ function AppShell({
   };
 
   const closeTour = () => {
-    markOnboardingTourSeen(workspace.workspaceId, window.localStorage);
     setIsTourOpen(false);
+    void api.saveStudyRoutine({ uiSettings: { onboardingTourSeen: true } }).catch(() => undefined);
   };
 
   const openContextualTour = () => {
@@ -479,7 +524,30 @@ function AppShell({
 
   const currentSection = navigation.find((item) => item.id === activeView);
   const isSessionActive = dailyPlan?.activeSession?.status === "active";
-  const isInPracticeHub = practiceSubViewIds.has(activeView);
+  const isInQuestionsHub = questionsSubViewIds.has(activeView);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    void api.getStudyRoutine()
+      .then((routine) => {
+        if (!cancelled && typeof routine.uiSettings?.sidebarCollapsed === "boolean") {
+          setSidebarCollapsed(routine.uiSettings.sidebarCollapsed);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const toggleSidebarCollapsed = () => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      void api.saveStudyRoutine({ uiSettings: { sidebarCollapsed: next } }).catch(() => undefined);
+      return next;
+    });
+  };
 
   return (
     <div className="flex min-h-screen w-full min-w-0 bg-paper text-ink font-sans selection:bg-blue-600 selection:text-white">
@@ -498,110 +566,156 @@ function AppShell({
         onOpenTour={openContextualTour}
       />
 
-      {/* Sidebar Navigation - Fixed Desktop Shell */}
-      <aside className="fixed inset-y-0 left-0 z-40 flex w-64 flex-col justify-between border-r border-line bg-card/95 backdrop-blur-md p-4 transition-all duration-200 hidden lg:flex">
-        <div className="grid gap-5">
-          {/* Brand Header */}
-          <div className="flex items-center justify-between px-2 pt-1">
-            <BrandLockup />
-          </div>
-
-          {/* Active Workspace Info Card */}
-          <div className="flex items-center gap-3 rounded-xl border border-line bg-paper/60 p-2.5">
-            <span className="relative flex size-2.5">
-              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75"></span>
-              <span className="relative inline-flex size-2.5 rounded-full bg-emerald-500"></span>
-            </span>
-            <div className="min-w-0 flex-1">
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-muted">Espaço Ativo</p>
-              <p className="truncate text-xs font-bold text-ink">{workspace.name}</p>
+      {/* Sidebar Navigation - Collapsible Desktop Shell */}
+      <aside
+        className={`fixed inset-y-0 left-0 z-40 hidden lg:flex flex-col justify-between border-r border-line bg-card/95 backdrop-blur-md transition-[width,padding] duration-200 ease-out ${
+          sidebarCollapsed ? "w-[72px] p-2.5" : "w-64 p-3.5"
+        }`}
+      >
+        <div className="grid gap-4 overflow-y-auto overflow-x-hidden">
+          {/* Brand Header + Collapse Toggle */}
+          <div className={`flex items-center pt-1 ${sidebarCollapsed ? "flex-col gap-2" : "justify-between gap-2 px-1"}`}>
+            <div className="min-w-0 overflow-hidden">
+              {sidebarCollapsed ? <BrandMark /> : <BrandLockup />}
             </div>
+            <button
+              type="button"
+              onClick={toggleSidebarCollapsed}
+              aria-label={sidebarCollapsed ? "Expandir barra lateral" : "Recolher barra lateral"}
+              title={sidebarCollapsed ? "Expandir menu" : "Recolher menu"}
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-paper/80 text-muted hover:bg-paper hover:text-ink transition-colors cursor-pointer"
+            >
+              {sidebarCollapsed ? (
+                <FiChevronsRight className="size-4" aria-hidden="true" />
+              ) : (
+                <FiChevronsLeft className="size-4" aria-hidden="true" />
+              )}
+            </button>
           </div>
 
-          {/* Sidebar Menu Group */}
-          <nav className="grid gap-1" aria-label="Menu Principal">
-            <p className="px-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-muted">
-              Navegação
-            </p>
-            {primaryNavigation.map((item) => {
-              const isActive = item.id === "practice" ? isInPracticeHub : activeView === item.id;
-              const IconComponent = item.icon;
-              return (
-                <button
-                  key={item.id}
-                  data-tour={`nav-${item.id}`}
-                  type="button"
-                  onClick={() => onNavigate(item.id)}
-                  aria-current={isActive ? "page" : undefined}
-                  className={`group relative flex items-center justify-between gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold whitespace-nowrap transition-all duration-150 ease-out active:scale-[0.98] cursor-pointer ${
-                    isActive
-                      ? "bg-blue-600 text-white shadow-xs font-bold"
-                      : "text-muted hover:bg-paper hover:text-ink"
-                  }`}
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <IconComponent
-                      className={`size-4.5 shrink-0 transition-transform duration-150 ease-out group-hover:scale-110 ${
-                        isActive ? "text-white" : "text-muted group-hover:text-ink"
+          {/* Grouped Sidebar Navigation */}
+          <nav className="grid gap-4" aria-label="Menu Principal">
+            {sidebarGroups.map((group, groupIndex) => (
+              <div
+                key={group.title}
+                className={`grid gap-1 ${groupIndex > 0 && sidebarCollapsed ? "border-t border-line/70 pt-3" : ""}`}
+              >
+                {!sidebarCollapsed && (
+                  <p className="px-2.5 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-muted/80">
+                    {group.title}
+                  </p>
+                )}
+                {group.items.map((item) => {
+                  const isActive =
+                    item.id === "practice" ? isInQuestionsHub : activeView === item.id;
+                  const IconComponent = item.icon;
+                  return (
+                    <button
+                      key={item.id}
+                      data-tour={`nav-${item.id}`}
+                      type="button"
+                      onClick={() => onNavigate(item.id)}
+                      aria-current={isActive ? "page" : undefined}
+                      title={sidebarCollapsed ? `${item.label} — ${item.note}` : undefined}
+                      className={`group relative flex items-center rounded-xl text-xs font-semibold whitespace-nowrap transition-all duration-150 ease-out active:scale-[0.98] cursor-pointer ${
+                        sidebarCollapsed ? "justify-center p-2.5" : "gap-2.5 px-3 py-2"
+                      } ${
+                        isActive
+                          ? "bg-blue-600 text-white shadow-xs font-bold"
+                          : "text-muted hover:bg-paper hover:text-ink"
                       }`}
-                    />
-                    <span className="whitespace-nowrap truncate">{item.label}</span>
-                  </div>
-                </button>
-              );
-            })}
+                    >
+                      <IconComponent
+                        className={`size-4.5 shrink-0 transition-transform duration-150 ease-out group-hover:scale-110 ${
+                          isActive ? "text-white" : "text-muted group-hover:text-ink"
+                        }`}
+                      />
+                      {!sidebarCollapsed && (
+                        <span className="truncate">{item.label}</span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            ))}
           </nav>
         </div>
 
-        {/* Sidebar Footer & Action */}
-        <div className="grid gap-3 pt-3 border-t border-line">
-          {/* Quick Study Action CTA */}
-          {activeView !== "today" && (
-            <button
-              type="button"
-              onClick={() => onNavigate("today")}
-              className="flex items-center justify-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-500 p-2.5 text-xs font-bold text-white shadow-xs transition-all duration-150 ease-out active:scale-[0.97] cursor-pointer"
-            >
-              <span>⚡ Estudar Agora</span>
-            </button>
-          )}
-
+        {/* Sidebar Footer */}
+        <div className="grid gap-2.5 pt-3 border-t border-line">
           <button
             data-tour="nav-settings"
             type="button"
             onClick={() => onNavigate("settings")}
             aria-current={activeView === "settings" ? "page" : undefined}
-            className={`flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+            title={sidebarCollapsed ? "Configurações" : undefined}
+            className={`flex items-center rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+              sidebarCollapsed ? "justify-center p-2.5" : "gap-2.5 px-3 py-2"
+            } ${
               activeView === "settings"
                 ? "bg-blue-600 text-white font-bold"
                 : "text-muted hover:bg-paper hover:text-ink"
             }`}
           >
             <IconSettings className={`size-4 shrink-0 ${activeView === "settings" ? "text-white" : "text-muted"}`} />
-            <span>Configurações</span>
+            {!sidebarCollapsed && <span>Configurações</span>}
           </button>
 
-          <div className="flex items-center justify-between gap-2 px-1 text-xs text-muted">
-            <span className="truncate font-mono text-[11px]" title={authUser?.email ?? "Conta conectada"}>
-              {authUser?.name || "Nuvem ativa"}
-            </span>
-            <div className="flex items-center gap-1.5">
-              <ThemeToggle theme={theme} onToggle={onToggleTheme} />
+          {sidebarCollapsed ? (
+            <div className="grid justify-items-center gap-1.5 pt-1">
+              <button
+                type="button"
+                onClick={onToggleTheme}
+                aria-label={theme === "dark" ? "Mudar para tema claro" : "Mudar para tema escuro"}
+                title={theme === "dark" ? "Tema claro" : "Tema escuro"}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-paper text-muted hover:text-ink cursor-pointer"
+              >
+                {theme === "dark" ? <FiSun className="size-3.5" aria-hidden="true" /> : <FiMoon className="size-3.5" aria-hidden="true" />}
+              </button>
               <button
                 type="button"
                 onClick={onLogout}
-                className="rounded-lg border border-line bg-paper px-2 py-1 text-[11px] font-semibold text-muted hover:border-red-500/40 hover:text-red-500 transition-colors cursor-pointer"
+                aria-label="Sair da conta"
                 title="Sair da conta"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-paper text-muted hover:border-red-500/40 hover:text-red-500 cursor-pointer"
               >
-                Sair
+                <FiLogOut className="size-3.5" aria-hidden="true" />
               </button>
             </div>
-          </div>
+          ) : (
+            <div className="grid gap-2 px-1 text-xs text-muted">
+              <div className="min-w-0 px-1.5">
+                <p className="truncate text-xs font-semibold text-ink" title={authUser?.name ?? "Conta conectada"}>
+                  {authUser?.name || "Nuvem ativa"}
+                </p>
+                {authUser?.email && (
+                  <p className="truncate font-mono text-[10px] text-muted" title={authUser.email}>
+                    {authUser.email}
+                  </p>
+                )}
+              </div>
+              <div className="flex items-center justify-between gap-2 px-1">
+                <ThemeToggle theme={theme} onToggle={onToggleTheme} />
+                <button
+                  type="button"
+                  onClick={onLogout}
+                  className="shrink-0 rounded-full border border-line bg-paper px-3 py-1.5 text-xs font-semibold text-muted hover:border-red-500/40 hover:text-red-500 transition-colors cursor-pointer"
+                  title="Sair da conta"
+                >
+                  Sair
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       </aside>
 
       {/* Main Canvas Area */}
-      <div className="flex min-w-0 flex-1 flex-col lg:pl-64">
+      <div
+        className={`flex min-w-0 flex-1 flex-col transition-[padding] duration-200 ease-out ${
+          sidebarCollapsed ? "lg:pl-[72px]" : "lg:pl-64"
+        }`}
+      >
         {/* Top Header Bar */}
         <header className="sticky top-0 z-30 flex min-h-14 items-center justify-between gap-2 border-b border-line bg-card/85 px-3 py-2 backdrop-blur-md sm:px-6 lg:px-8">
           <div className="flex min-w-0 items-center gap-3">
@@ -683,10 +797,10 @@ function AppShell({
         </header>
 
         {/* Main View Content Container */}
-        <main className="mx-auto w-full max-w-7xl min-w-0 flex-1 overflow-x-hidden px-3 py-5 pb-24 sm:px-6 lg:px-8 lg:py-6 lg:pb-8">
-          {isInPracticeHub && (
-            <nav className="mb-5 flex flex-wrap items-center gap-2 rounded-2xl border border-line bg-card p-2 shadow-xs" aria-label="Modos de prática">
-              {practiceSubViews.map((sub) => {
+        <main className="w-full min-w-0 flex-1 overflow-x-hidden px-3 py-5 pb-24 sm:px-6 lg:px-8 lg:py-6 lg:pb-8">
+          {isInQuestionsHub && (
+            <nav className="mb-5 flex flex-wrap items-center gap-2 rounded-2xl border border-line bg-card p-2 shadow-xs" aria-label="Tipos de questões">
+              {questionsSubViews.map((sub) => {
                 const isSelected = activeView === sub.id;
                 return (
                   <button
@@ -732,14 +846,19 @@ function AppShell({
               timezone={appPreferences.timezone}
               pomodoro={pomodoro}
             />
-          ) : activeView === "plan" ? (
+          ) : activeView === "plan" || activeView === "cycle" || activeView === "notice" ? (
             <PlanView
+              section={activeView === "cycle" ? "cycle" : activeView === "notice" ? "rules" : "subjects"}
               plan={studyPlan}
               isLoading={isStudyDataLoading}
               error={studyDataError}
               onRetry={refreshStudyData}
               onPlanChanged={refreshStudyData}
               onOpenToday={() => onNavigate("today")}
+              onOpenSubjectQuestions={(subjectId) => {
+                setPracticeSubjectId(subjectId);
+                onNavigate("practice");
+              }}
               timezone={appPreferences.timezone}
               entryAction={planEntryAction}
               onEntryActionHandled={() => setPlanEntryAction(null)}
@@ -808,7 +927,7 @@ function AppShell({
         >
           <div className="grid grid-cols-6 gap-0.5 px-1 py-1.5">
             {primaryNavigation.map((item) => {
-              const isActive = item.id === "practice" ? isInPracticeHub : activeView === item.id;
+              const isActive = activeView === item.id;
               const IconComponent = item.icon;
               return (
                 <button

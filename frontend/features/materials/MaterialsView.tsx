@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { toast } from "sonner";
 import {
   getDesktopErrorMessage,
   deleteMaterial,
@@ -55,8 +56,12 @@ export function MaterialsView({ plan, refreshKey }: MaterialsViewProps) {
     | "subjects"
   >("idle");
   const [readerMaterial, setReaderMaterial] = useState<MaterialSummary | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
+  const setError = (msg: string | null) => {
+    if (msg) toast.error(msg);
+  };
+  const setMessage = (msg: string | null) => {
+    if (msg) toast.success(msg);
+  };
   const [isImportingModalOpen, setIsImportingModalOpen] = useState(false);
   const [notesRefreshVersion, setNotesRefreshVersion] = useState(0);
   const [expandedMaterialId, setExpandedMaterialId] = useState<string | null>(null);
@@ -355,24 +360,6 @@ export function MaterialsView({ plan, refreshKey }: MaterialsViewProps) {
           </div>
         </div>
       </section>
-
-      {error && (
-        <div className="flex items-center justify-between rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-600">
-          <span>{error}</span>
-          <button type="button" onClick={() => setError(null)} className="font-bold hover:underline">
-            ✕
-          </button>
-        </div>
-      )}
-
-      {message && (
-        <div className="flex items-center justify-between rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-600 font-medium">
-          <span>{message}</span>
-          <button type="button" onClick={() => setMessage(null)} className="font-bold hover:underline">
-            ✕
-          </button>
-        </div>
-      )}
 
       {/* PDF reader + contextual Notes split-view when a supported material is active */}
       {readerMaterial && (

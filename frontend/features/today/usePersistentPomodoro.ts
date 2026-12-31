@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { getStudyRoutine, saveStudyRoutine } from "../../shared/api";
 
 export type PomodoroPhase = "focus" | "short_break" | "long_break";
 export type StudySessionCategory = "Teoria" | "Questões" | "Revisão" | "Lei seca";
@@ -8,9 +9,6 @@ export type PomodoroSettings = {
   shortBreakMinutes: number;
   longBreakMinutes: number;
 };
-
-const POMODORO_STORAGE_KEY = "cursoucon.pomodoro.settings";
-const POMODORO_MUTED_STORAGE_KEY = "cursoucon.pomodoro.muted";
 
 export const DEFAULT_POMODORO_SETTINGS: PomodoroSettings = {
   focusMinutes: 25,
@@ -24,40 +22,18 @@ export function clampPomodoroMinutes(value: unknown, fallback: number, min: numb
   return Math.min(max, Math.max(min, numeric));
 }
 
-function readPomodoroSettings(): PomodoroSettings {
-  try {
-    const raw = window.localStorage.getItem(POMODORO_STORAGE_KEY);
-    if (!raw) return DEFAULT_POMODORO_SETTINGS;
-    const parsed = JSON.parse(raw) as Partial<PomodoroSettings>;
-    return {
-      focusMinutes: clampPomodoroMinutes(parsed.focusMinutes, 25, 15, 180),
-      shortBreakMinutes: clampPomodoroMinutes(parsed.shortBreakMinutes, 5, 3, 20),
-      longBreakMinutes: clampPomodoroMinutes(parsed.longBreakMinutes, 15, 10, 45),
-    };
-  } catch {
-    return DEFAULT_POMODORO_SETTINGS;
-  }
-}
-
-function readPomodoroMuted(): boolean {
-  try {
-    return window.localStorage.getItem(POMODORO_MUTED_STORAGE_KEY) === "true";
-  } catch {
-    return false;
-  }
-}
-
 export function usePersistentPomodoro(
   activeSessionId: string | null,
   activeSessionStatus?: string | null,
   initialPausedSeconds = 0,
 ) {
-  const [settings, setSettings] = useState<PomodoroSettings>(readPomodoroSettings);
+  const [settings, setSettings] = useState<PomodoroSettings>(DEFAULT_POMODORO_SETTINGS);
   const [phase, setPhase] = useState<PomodoroPhase>("focus");
-  const [secondsLeft, setSecondsLeftState] = useState<number>(() => settings.focusMinutes * 60);
+  const [secondsLeft, setSecondsLeftState] = useState<number>(() => DEFAULT_POMODORO_SETTINGS.focusMinutes * 60);
   const [running, setRunning] = useState(false);
   const [linkedToSession, setLinkedToSession] = useState(false);
-  const [muted, setMuted] = useState<boolean>(readPomodoroMuted);
+  const [muted, setMuted] = useState<boolean>(false);
+  const hydratedFromDbRef = useRef(false);
   const [completedFocusCount, setCompletedFocusCount] = useState(0);
   const [message, setMessage] = useState<string | null>(null);
   const [pausedSeconds, setPausedSeconds] = useState(initialPausedSeconds);
@@ -116,19 +92,44 @@ export function usePersistentPomodoro(
   }, [activeSessionId, activeSessionStatus]);
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(POMODORO_STORAGE_KEY, JSON.stringify(settings));
-    } catch {
-      // Restricted WebView storage should not block the timer.
-    }
+    let cancelled = false;
+    void getStudyRoutine()
+      .then((routine) => {
+        if (cancelled) return;
+        const ui = routine.uiSettings;
+        if (ui?.pomodoroSettings) {
+          const loaded: PomodoroSettings = {
+            focusMinutes: clampPomodoroMinutes(ui.pomodoroSettings.focusMinutes, 25, 1, 360),
+            shortBreakMinutes: clampPomodoroMinutes(ui.pomodoroSettings.shortBreakMinutes, 5, 1, 120),
+            longBreakMinutes: clampPomodoroMinutes(ui.pomodoroSettings.longBreakMinutes, 15, 1, 180),
+          };
+          setSettings(loaded);
+          if (!running) {
+            setSecondsLeftState(loaded.focusMinutes * 60);
+            secondsLeftRef.current = loaded.focusMinutes * 60;
+          }
+        }
+        if (typeof ui?.pomodoroMuted === "boolean") {
+          setMuted(ui.pomodoroMuted);
+        }
+        hydratedFromDbRef.current = true;
+      })
+      .catch(() => {
+        hydratedFromDbRef.current = true;
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!hydratedFromDbRef.current) return;
+    void saveStudyRoutine({ uiSettings: { pomodoroSettings: settings } }).catch(() => undefined);
   }, [settings]);
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(POMODORO_MUTED_STORAGE_KEY, String(muted));
-    } catch {
-      // Ignore restricted storage.
-    }
+    if (!hydratedFromDbRef.current) return;
+    void saveStudyRoutine({ uiSettings: { pomodoroMuted: muted } }).catch(() => undefined);
   }, [muted]);
 
   useEffect(() => {

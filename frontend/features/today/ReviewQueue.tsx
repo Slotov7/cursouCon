@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { toast } from "sonner";
 import { dateKeyForTimezone } from "../../shared/date";
 import { completeStudyReview, getDesktopErrorMessage, rescheduleStudyReview } from "../../shared/api";
 import type { StudyReviewSummary } from "../../shared/desktop/contracts";
@@ -14,8 +15,12 @@ export function ReviewQueue({ reviews, onDataChanged, timezone }: ReviewQueuePro
   const [pendingReviewId, setPendingReviewId] = useState<string | null>(null);
   const [editingReviewId, setEditingReviewId] = useState<string | null>(null);
   const [dueDate, setDueDate] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
+  const setError = (msg: string | null) => {
+    if (msg) toast.error(msg);
+  };
+  const setMessage = (msg: string | null) => {
+    if (msg) toast.success(msg);
+  };
   const [activeTab, setActiveTab] = useState<"overdue" | "today" | "scheduled" | "completed" | null>(null);
   const [completedSessionReviews, setCompletedSessionReviews] = useState<StudyReviewSummary[]>([]);
   const todayKey = dateKeyForTimezone(timezone);
@@ -144,9 +149,6 @@ export function ReviewQueue({ reviews, onDataChanged, timezone }: ReviewQueuePro
           </div>
         </div>
       )}
-
-      {error && <p className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-600" role="alert">{error}</p>}
-      {message && <p className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs font-medium text-emerald-700 dark:text-emerald-300" role="status">{message}</p>}
 
       {!isEmpty && (
         <div id="review-queue-panel" role="tabpanel" aria-labelledby={`review-tab-${effectiveTab}`}>

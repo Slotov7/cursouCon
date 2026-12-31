@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useRef, useState, type ChangeEvent } from "react";
+import { FiChevronDown, FiUpload } from "react-icons/fi";
+import { toast } from "sonner";
 import {
   createSubject,
   getDesktopErrorMessage,
-  getMaterialSource,
 } from "../../shared/api";
 import type { MaterialSummary, SubjectSummary } from "../../shared/desktop/contracts";
 import {
@@ -12,7 +13,6 @@ import {
   Eyebrow,
   fieldClass,
   inputClass,
-  selectClass,
   textareaClass,
 } from "../../shared/ui/primitives";
 import { extractNoticeDraft, type NoticeDisciplineDraft } from "./noticeStructure";
@@ -27,37 +27,45 @@ type NoticeStructureExtractorProps = {
 
 export function NoticeStructureExtractor({
   preparationId,
-  referenceMaterialId,
-  pdfMaterials,
   existingSubjects,
   onApplied,
 }: NoticeStructureExtractorProps) {
-  const [selectedPdfId, setSelectedPdfId] = useState(referenceMaterialId ?? "");
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [selectedFileName, setSelectedFileName] = useState<string | null>(null);
   const [rawText, setRawText] = useState("");
   const [drafts, setDrafts] = useState<NoticeDisciplineDraft[]>([]);
   const [isExtracting, setIsExtracting] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [info, setInfo] = useState<string | null>(null);
+  const setError = (msg: string | null) => {
+    if (msg) toast.error(msg);
+  };
+  const setInfo = (msg: string | null) => {
+    if (msg) toast.info(msg);
+  };
 
-  const handleExtractFromPdf = async () => {
-    const targetId = selectedPdfId || referenceMaterialId || "";
-    if (!targetId) {
-      setError("Escolha um PDF importado ou cole o conteúdo programático do edital.");
+  const handlePdfFileSelected = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    if (file.size > 30 * 1024 * 1024) {
+      setError("O arquivo PDF excede 30 MB. Cole o trecho do conteúdo programático abaixo.");
       return;
     }
+
+    setSelectedFileName(file.name);
     setIsExtracting(true);
     setError(null);
     setInfo(null);
     try {
+      const buffer = await file.arrayBuffer();
       const { getDocument, GlobalWorkerOptions } = await import("pdfjs-dist");
       const worker = await import("pdfjs-dist/build/pdf.worker.min.mjs?url");
       GlobalWorkerOptions.workerSrc = worker.default;
-      const loadingTask = getDocument({ url: await getMaterialSource({ materialId: targetId }) });
+      const loadingTask = getDocument({ data: new Uint8Array(buffer) });
       try {
         const pdf = await loadingTask.promise;
-        if (pdf.numPages > 100) {
-          throw new Error("O PDF tem mais de 100 páginas. Cole o trecho do conteúdo programático abaixo.");
+        if (pdf.numPages > 150) {
+          throw new Error("O PDF tem mais de 150 páginas. Cole apenas o trecho do conteúdo programático abaixo.");
         }
         const pages: string[] = [];
         for (let page = 1; page <= pdf.numPages; page += 1) {
@@ -68,14 +76,14 @@ export function NoticeStructureExtractor({
               .join(""),
           );
         }
-        const extracted = pages.join("\n").slice(0, 200_000);
+        const extracted = pages.join("\n").slice(0, 250_000);
         setRawText(extracted);
         const parsed = extractNoticeDraft(extracted);
         setDrafts(parsed);
         setInfo(
           parsed.length > 0
-            ? `${parsed.length} disciplina(s) sugerida(s) em rascunho. Nada foi salvo no plano ainda.`
-            : "Nenhuma estrutura clara foi reconhecida no PDF. Cole o trecho do conteúdo programático para revisar.",
+            ? `${parsed.length} disciplina(s) sugerida(s) em rascunho a partir de "${file.name}". Revise e confirme antes de salvar.`
+            : `Texto lido de "${file.name}", mas nenhuma estrutura clara foi reconhecida automaticamente. Ajuste o trecho abaixo e clique em "Gerar rascunho editável".`,
         );
       } finally {
         await loadingTask.destroy();
@@ -227,54 +235,43 @@ export function NoticeStructureExtractor({
       className="rounded-2xl border border-line bg-card p-4 shadow-xs lg:p-5"
       aria-labelledby="notice-extractor-title"
     >
-      <summary className="cursor-pointer list-none marker:hidden">
-        <Eyebrow>Extração assistida</Eyebrow>
-        <h3 id="notice-extractor-title" className="mt-1 font-heading text-base font-bold text-ink">
-          Extrair estrutura do edital em rascunho
-        </h3>
-        <p className="mt-1 text-xs leading-relaxed text-muted">
-          Leia um PDF importado ou cole o conteúdo programático. Nada altera seu plano antes da confirmação.
-        </p>
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-3 marker:hidden">
+        <div>
+          <Eyebrow>Extração assistida</Eyebrow>
+          <h3 id="notice-extractor-title" className="mt-1 font-heading text-base font-bold text-ink">
+            Extrair estrutura do edital em rascunho
+          </h3>
+          <p className="mt-1 text-xs leading-relaxed text-muted">
+            Envie um PDF do edital do seu dispositivo ou cole o conteúdo programático. Nada altera seu plano antes da confirmação.
+          </p>
+        </div>
+        <FiChevronDown className="size-4 shrink-0 text-muted" aria-hidden="true" />
       </summary>
       <div className="mt-4 grid gap-4 border-t border-line pt-4">
 
-      {error && (
-        <p className="rounded-xl border border-danger-line bg-danger-soft px-3 py-2 text-xs text-danger" role="alert">
-          {error}
-        </p>
-      )}
-      {info && (
-        <p className="rounded-xl border border-blue-500/25 bg-blue-500/10 px-3 py-2 text-xs text-blue-700 dark:text-blue-300" role="status">
-          {info}
-        </p>
-      )}
-
-      <div className="grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
-        <label className={fieldClass}>
-          PDF do edital em Materiais
-          <select
-            className={selectClass}
-            value={selectedPdfId}
-            onChange={(event) => setSelectedPdfId(event.target.value)}
-            disabled={isExtracting || isSaving}
-          >
-            <option value="">Escolha um PDF importado</option>
-            {pdfMaterials.map((material) => (
-              <option key={material.id} value={material.id}>
-                {material.originalName}
-                {material.id === referenceMaterialId ? " (edital de referência)" : ""}
-              </option>
-            ))}
-          </select>
-        </label>
+      <div className="flex flex-wrap items-center gap-3 rounded-xl border border-line bg-paper/60 p-3">
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="application/pdf,.pdf"
+          className="hidden"
+          onChange={(event) => void handlePdfFileSelected(event)}
+          disabled={isExtracting || isSaving}
+        />
         <button
           type="button"
-          className={buttonSecondaryClass}
-          onClick={() => void handleExtractFromPdf()}
-          disabled={isExtracting || isSaving || pdfMaterials.length === 0}
+          className={`${buttonSecondaryClass} inline-flex items-center gap-1.5 text-xs`}
+          onClick={() => fileInputRef.current?.click()}
+          disabled={isExtracting || isSaving}
         >
-          {isExtracting ? "Lendo PDF..." : "Ler texto do PDF"}
+          <FiUpload className="size-3.5" aria-hidden="true" />
+          <span>{isExtracting ? "Lendo PDF..." : "Escolher PDF do edital"}</span>
         </button>
+        <span className="text-xs text-muted">
+          {selectedFileName
+            ? `Arquivo: ${selectedFileName}`
+            : "Lido localmente no navegador (até 30 MB / 150 páginas)."}
+        </span>
       </div>
 
       <label className={fieldClass}>

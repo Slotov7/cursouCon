@@ -1,4 +1,6 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { FiBookOpen, FiCalendar, FiChevronDown, FiChevronRight, FiFolder, FiPlus } from "react-icons/fi";
+import { toast } from "sonner";
 import {
   createPreparation,
   createStudyTask,
@@ -26,6 +28,8 @@ import type {
   SubjectSummary,
 } from "../../shared/desktop/contracts";
 import { StudyCyclePanel } from "./StudyCyclePanel";
+import { SubjectHubPanel } from "./SubjectHubPanel";
+import { NoticeTemplatesPanel } from "./NoticeTemplatesPanel";
 import { NoticeStructureExtractor } from "./NoticeStructureExtractor";
 import { SubjectReusePanel } from "./SubjectReusePanel";
 import { NoticeComparisonPanel } from "./NoticeComparisonPanel";
@@ -43,6 +47,7 @@ import {
 } from "../../shared/ui/primitives";
 
 type PlanViewProps = {
+  section?: "subjects" | "cycle" | "rules";
   timezone: string;
   plan: StudyPlan | null;
   isLoading: boolean;
@@ -50,6 +55,7 @@ type PlanViewProps = {
   onRetry: () => void;
   onPlanChanged: () => void;
   onOpenToday: () => void;
+  onOpenSubjectQuestions: (subjectId: string) => void;
   entryAction: "preparation" | "subject" | "task" | null;
   onEntryActionHandled: () => void;
   taskPreparationIdsToday: string[];
@@ -58,6 +64,7 @@ type PlanViewProps = {
 type ActiveModal = "none" | "preparation" | "subject" | "task";
 
 export function PlanView({
+  section = "subjects",
   timezone,
   plan,
   isLoading,
@@ -65,12 +72,36 @@ export function PlanView({
   onRetry,
   onPlanChanged,
   onOpenToday,
+  onOpenSubjectQuestions,
   entryAction,
   onEntryActionHandled,
   taskPreparationIdsToday,
 }: PlanViewProps) {
   const [selectedPreparationId, setSelectedPreparationId] = useState("");
   const [activeModal, setActiveModal] = useState<ActiveModal>("none");
+  const [isPrepMenuOpen, setIsPrepMenuOpen] = useState(false);
+  const [isTemplatesOpen, setIsTemplatesOpen] = useState(false);
+  const prepMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!isPrepMenuOpen) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      if (prepMenuRef.current && !prepMenuRef.current.contains(event.target as Node)) {
+        setIsPrepMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setIsPrepMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [isPrepMenuOpen]);
 
   useEffect(() => {
     if (!entryAction) return;
@@ -100,7 +131,11 @@ export function PlanView({
   // Subject form state
   const [subjectName, setSubjectName] = useState("");
   const [subjectParentId, setSubjectParentId] = useState("");
+  const [quickSubjectName, setQuickSubjectName] = useState("");
+  const [isQuickAddingSubject, setIsQuickAddingSubject] = useState(false);
+  const [activeHubSubjectId, setActiveHubSubjectId] = useState<string | null>(null);
   const [expandedSubjectId, setExpandedSubjectId] = useState<string | null>(null);
+  const [expandedTreeIds, setExpandedTreeIds] = useState<Record<string, boolean>>({});
   const [optimisticChecklist, setOptimisticChecklist] = useState<
     Record<string, { reviewDone?: boolean; questionsDone?: boolean }>
   >({});
@@ -147,8 +182,17 @@ export function PlanView({
   const [editingSubjectId, setEditingSubjectId] = useState<string | null>(null);
   const [editingSubjectName, setEditingSubjectName] = useState("");
   const [editingParentId, setEditingParentId] = useState("");
-  const [subjectActionError, setSubjectActionError] = useState<string | null>(null);
-  const [subjectActionMessage, setSubjectActionMessage] = useState<string | null>(null);
+  const setSubjectActionError = (msg: string | null) => {
+    if (msg) toast.error(msg);
+  };
+  const setSubjectActionMessage = (msg: string | null) => {
+    if (!msg) return;
+    if (msg.startsWith("Estudo adicionado a Hoje")) {
+      toast.success(msg, { action: { label: "Ir para Hoje", onClick: onOpenToday } });
+    } else {
+      toast.success(msg);
+    }
+  };
   const [pendingSubjectId, setPendingSubjectId] = useState<string | null>(null);
 
   // Task form state
@@ -160,9 +204,11 @@ export function PlanView({
   const [taskMaterialId, setTaskMaterialId] = useState("");
 
   const [formError, setFormError] = useState<string | null>(null);
-  const [planTab, setPlanTab] = useState<"subjects" | "cycle" | "rules">("subjects");
+  const effectiveTab: "subjects" | "cycle" | "rules" = section;
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [subjectStatusError, setSubjectStatusError] = useState<string | null>(null);
+  const setSubjectStatusError = (msg: string | null) => {
+    if (msg) toast.error(msg);
+  };
   const [updatingSubjectId, setUpdatingSubjectId] = useState<string | null>(null);
   const [studyPlanning, setStudyPlanning] = useState<StudyPlanningSummary | null>(null);
   const [studyPlanningError, setStudyPlanningError] = useState<string | null>(null);
@@ -173,11 +219,19 @@ export function PlanView({
   const [referenceDocumentStatus, setReferenceDocumentStatus] = useState<PreparationSummary["referenceDocumentStatus"]>("reference");
   const [examRulesMarkdown, setExamRulesMarkdown] = useState("");
   const [examWeights, setExamWeights] = useState<Record<string, string>>({});
-  const [examConfigError, setExamConfigError] = useState<string | null>(null);
-  const [examConfigMessage, setExamConfigMessage] = useState<string | null>(null);
+  const setExamConfigError = (msg: string | null) => {
+    if (msg) toast.error(msg);
+  };
+  const setExamConfigMessage = (msg: string | null) => {
+    if (msg) toast.success(msg);
+  };
   const [isSavingExamConfig, setIsSavingExamConfig] = useState(false);
-  const [primaryError, setPrimaryError] = useState<string | null>(null);
-  const [primaryMessage, setPrimaryMessage] = useState<string | null>(null);
+  const setPrimaryError = (msg: string | null) => {
+    if (msg) toast.error(msg);
+  };
+  const setPrimaryMessage = (msg: string | null) => {
+    if (msg) toast.success(msg);
+  };
   const [isSettingPrimary, setIsSettingPrimary] = useState(false);
 
   const currentPlan: StudyPlan = plan ?? { preparations: [], subjects: [], subjectCoverage: [] };
@@ -196,6 +250,44 @@ export function PlanView({
   const isStarterPlanComplete = Boolean(hasTaskToday);
   const hasTaskAdjustments = Boolean(taskSubjectId || taskMaterialId || taskObjective || taskDate !== dateKeyForTimezone(timezone));
   const orderedSubjects = orderSubjectsByHierarchy(subjects);
+  const disciplineCount = subjects.filter((item) => !item.parentId).length;
+  const topicCount = subjects.length - disciplineCount;
+  const subjectsById = new Map(subjects.map((item) => [item.id, item]));
+  const childrenCountByParent = new Map<string, number>();
+  for (const item of subjects) {
+    if (item.parentId && subjectsById.has(item.parentId)) {
+      childrenCountByParent.set(item.parentId, (childrenCountByParent.get(item.parentId) ?? 0) + 1);
+    }
+  }
+  const parentIdsWithChildren = Array.from(childrenCountByParent.keys());
+  const allTreeExpanded =
+    parentIdsWithChildren.length > 0 &&
+    parentIdsWithChildren.every((id) => Boolean(expandedTreeIds[id]));
+  const toggleTreeNode = (subjectId: string) => {
+    setExpandedTreeIds((current) => ({ ...current, [subjectId]: !current[subjectId] }));
+  };
+  const toggleAllTreeNodes = () => {
+    if (allTreeExpanded) {
+      setExpandedTreeIds({});
+    } else {
+      const next: Record<string, boolean> = {};
+      for (const id of parentIdsWithChildren) next[id] = true;
+      setExpandedTreeIds(next);
+    }
+  };
+  const isSubjectVisibleInTree = (item: SubjectSummary): boolean => {
+    let parentId = item.parentId;
+    const visited = new Set<string>([item.id]);
+    while (parentId) {
+      if (visited.has(parentId)) return true;
+      visited.add(parentId);
+      const parent = subjectsById.get(parentId);
+      if (!parent) return true;
+      if (!expandedTreeIds[parent.id]) return false;
+      parentId = parent.parentId;
+    }
+    return true;
+  };
   const subjectCoverage = currentPlan.subjectCoverage.find(
     (coverage) => coverage.preparationId === selectedPreparation?.id,
   );
@@ -396,21 +488,56 @@ export function PlanView({
     }
   };
 
+  const ensurePreparationId = async (): Promise<string> => {
+    if (selectedPreparation) return selectedPreparation.id;
+    const created = await createPreparation({
+      name: "Meu Plano de Estudos",
+      organization: null,
+      role: null,
+      board: null,
+      examDate: null,
+      makePrimary: true,
+    });
+    setSelectedPreparationId(created.id);
+    return created.id;
+  };
+
+  const handleQuickAddDiscipline = async (event: FormEvent) => {
+    event.preventDefault();
+    const trimmed = quickSubjectName.trim();
+    if (!trimmed || isQuickAddingSubject) return;
+    setSubjectActionError(null);
+    setSubjectActionMessage(null);
+    setIsQuickAddingSubject(true);
+    try {
+      const prepId = await ensurePreparationId();
+      const created = await createSubject({
+        preparationId: prepId,
+        name: trimmed,
+        parentId: null,
+      });
+      setQuickSubjectName("");
+      setSubjectActionMessage(`Disciplina "${created.name}" adicionada. Clique nela para gerenciar questões, materiais e notas.`);
+      onPlanChanged();
+    } catch (err: unknown) {
+      setSubjectActionError(getDesktopErrorMessage(err));
+    } finally {
+      setIsQuickAddingSubject(false);
+    }
+  };
+
   const handleSubjectSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (!subjectName.trim()) {
       setFormError("Informe o nome da disciplina.");
       return;
     }
-    if (!selectedPreparation) {
-      setFormError("Crie uma preparação primeiro.");
-      return;
-    }
     setFormError(null);
     setIsSubmitting(true);
     try {
+      const prepId = await ensurePreparationId();
       await createSubject({
-        preparationId: selectedPreparation.id,
+        preparationId: prepId,
         name: subjectName,
         parentId: subjectParentId || null,
       });
@@ -586,218 +713,138 @@ export function PlanView({
         </div>
       )}
 
-      {subjectStatusError && (
-        <p className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-600" role="alert">
-          {subjectStatusError}
-        </p>
-      )}
-      {subjectActionError && (
-        <p className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-600" role="alert">
-          {subjectActionError}
-        </p>
-      )}
-      {subjectActionMessage && (
-        <p className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-700 dark:text-emerald-300" role="status">
-          {subjectActionMessage}
-          {subjectActionMessage.startsWith("Estudo adicionado a Hoje") && (
-            <button type="button" className="ml-2 font-bold underline" onClick={onOpenToday}>Ir para Hoje</button>
-          )}
-        </p>
-      )}
-      {primaryError && <p className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-600" role="alert">{primaryError}</p>}
-      {primaryMessage && <p className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-700 dark:text-emerald-300" role="status">{primaryMessage}</p>}
-
-      {/* 1. Hero Header Banner */}
-      <section className="glass-hero relative z-20 rounded-3xl p-6 text-white shadow-xl lg:p-8 border border-white/12">
-        <div className="relative z-10 grid gap-4 max-w-3xl">
-          <div className="flex flex-wrap items-center gap-3">
-            <span className="rounded-full bg-blue-500/20 border border-blue-400/30 px-3 py-1 text-xs font-bold uppercase tracking-wider text-blue-300 backdrop-blur-xs">
-              Plano de estudo
-            </span>
-            {currentPlan.preparations.length > 1 ? (
-              <select
-                value={selectedPreparation?.id || ""}
-                onChange={(e) => setSelectedPreparationId(e.target.value)}
-                className="rounded-xl border border-white/20 bg-white/10 px-3 py-1 text-xs font-semibold text-white backdrop-blur-xs cursor-pointer focus:outline-none"
-              >
-                {currentPlan.preparations.map((p) => (
-                  <option key={p.id} value={p.id} className="text-slate-900 bg-white">
-                    Preparação: {p.name} {p.role ? `· Cargo: ${p.role}` : ""} {p.isPrimary ? "★" : ""}
-                  </option>
-                ))}
-              </select>
-            ) : primaryPreparation ? (
-              <span className="text-xs font-medium text-slate-300/85">
-                Preparação: {primaryPreparation.name} {primaryPreparation.role ? `· Cargo: ${primaryPreparation.role}` : ""}
+      {/* 1. Cabeçalho compacto do plano */}
+      <section className="relative z-20 rounded-2xl border border-line bg-card p-5 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2.5">
+              {currentPlan.preparations.length > 1 ? (
+                <select
+                  aria-label="Selecionar concurso"
+                  value={selectedPreparation?.id || ""}
+                  onChange={(e) => {
+                    setSelectedPreparationId(e.target.value);
+                    setActiveHubSubjectId(null);
+                  }}
+                  className={`${selectClass} min-h-9 py-1.5 font-heading text-sm font-bold`}
+                >
+                  {currentPlan.preparations.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}{p.role ? ` · ${p.role}` : ""}{p.isPrimary ? " (principal)" : ""}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <h2 className="font-heading text-xl font-extrabold tracking-tight text-ink">
+                  {selectedPreparation
+                    ? selectedPreparation.name
+                    : section === "cycle"
+                      ? "Ciclo de estudos"
+                      : section === "rules"
+                        ? "Edital e regras"
+                        : "Disciplinas"}
+                </h2>
+              )}
+              {selectedPreparation?.board && (
+                <span className="rounded-full border border-line bg-paper px-2.5 py-0.5 text-[11px] font-semibold text-muted">
+                  Banca: {selectedPreparation.board}
+                </span>
+              )}
+            </div>
+            <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
+              <span>
+                {disciplineCount} {disciplineCount === 1 ? "disciplina" : "disciplinas"} ·{" "}
+                {topicCount} {topicCount === 1 ? "assunto" : "assuntos"}
               </span>
-            ) : null}
-            {selectedPreparation?.board && (
-              <span className="rounded-full border border-white/20 bg-white/10 px-3 py-1 text-xs font-semibold text-slate-100">
-                Banca: {selectedPreparation.board}
-              </span>
-            )}
-          </div>
-
-          <div>
-            <h2 className="font-heading text-2xl lg:text-3xl font-bold leading-tight tracking-tight text-white">
-              Seu plano de estudo
-            </h2>
-            <p className="mt-2 text-sm leading-relaxed text-slate-200/85 max-w-2xl text-pretty">
-              {isStarterPlanComplete
-                ? "Organize suas disciplinas e agende os próximos estudos. Ajustes do ciclo e do edital são opcionais."
-                : "Agende o próximo estudo. Tema e duração bastam; edital, pesos e ciclo podem esperar."}
+              {totalSubjects > 0 && <span>· {coveragePercent}% concluído</span>}
+              {selectedPreparation?.examDate && (
+                <span className="text-orange-600 dark:text-orange-400">· Prova: {examDateLabel} ({examCountdownLabel})</span>
+              )}
             </p>
           </div>
 
-          {/* Action Bar */}
-          {selectedPreparation && <div className="flex flex-wrap items-center gap-3 pt-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => {
-                setFormError(null);
-                setSubjectParentId("");
-                setActiveModal("subject");
-              }}
-              className={buttonPrimaryClass}
+              onClick={() => setIsTemplatesOpen((open) => !open)}
+              className={`${buttonSecondaryClass} inline-flex items-center gap-1.5 text-xs`}
             >
-              + Nova Disciplina
+              <FiBookOpen className="size-3.5" aria-hidden="true" />
+              <span>{isTemplatesOpen ? "Fechar modelos" : "Modelos & JSON"}</span>
             </button>
-            {isStarterPlanComplete && <button
+            <button
               type="button"
               onClick={() => {
                 setFormError(null);
                 setActiveModal("task");
               }}
-              className={buttonSecondaryClass}
+              className={`${buttonPrimaryClass} inline-flex items-center gap-1.5 text-xs`}
             >
-              + Agendar estudo
-            </button>}
-            <details className="relative z-30">
-              <summary className={`${buttonOutlineLightClass} cursor-pointer list-none`}>Gerenciar preparações</summary>
-              <div className="absolute left-0 top-full z-30 mt-2 grid min-w-56 gap-1 rounded-xl border border-line bg-card p-2 text-ink shadow-xl">
-                <button type="button" onClick={() => {
-                  setFormError(null);
-                  setMakePrimary(!selectedPreparation);
-                  setActiveModal("preparation");
-                }} className="rounded-lg px-3 py-2 text-left text-xs font-semibold hover:bg-paper">+ Adicionar outro concurso</button>
-                {selectedPreparation && !selectedPreparation.isPrimary && (
-                  <button type="button" onClick={() => void handleSetPrimary()} disabled={isSettingPrimary}
-                    className="rounded-lg px-3 py-2 text-left text-xs font-semibold hover:bg-paper disabled:opacity-50">
-                    {isSettingPrimary ? "Alternando..." : "Tornar esta preparação principal"}
+              <FiCalendar className="size-3.5" aria-hidden="true" />
+              <span>Agendar estudo</span>
+            </button>
+            <div ref={prepMenuRef} className="relative z-30">
+              <button
+                type="button"
+                aria-expanded={isPrepMenuOpen}
+                aria-haspopup="menu"
+                onClick={() => setIsPrepMenuOpen((open) => !open)}
+                className={`${buttonSecondaryClass} inline-flex items-center gap-1.5 text-xs cursor-pointer`}
+              >
+                <span>Concursos</span>
+                <FiChevronDown className="size-3.5" aria-hidden="true" />
+              </button>
+              {isPrepMenuOpen && (
+                <div
+                  role="menu"
+                  className="absolute right-0 top-full z-30 mt-2 grid min-w-56 gap-1 rounded-xl border border-line bg-card p-2 text-ink shadow-xl"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsPrepMenuOpen(false);
+                      setFormError(null);
+                      setMakePrimary(!selectedPreparation);
+                      setActiveModal("preparation");
+                    }}
+                    className="rounded-lg px-3 py-2 text-left text-xs font-semibold hover:bg-paper cursor-pointer"
+                  >
+                    + Adicionar concurso
                   </button>
-                )}
-              </div>
-            </details>
-          </div>}
+                  {selectedPreparation && !selectedPreparation.isPrimary && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setIsPrepMenuOpen(false);
+                        void handleSetPrimary();
+                      }}
+                      disabled={isSettingPrimary}
+                      className="rounded-lg px-3 py-2 text-left text-xs font-semibold hover:bg-paper disabled:opacity-50 cursor-pointer"
+                    >
+                      {isSettingPrimary ? "Alternando..." : "Tornar este concurso principal"}
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
         </div>
       </section>
 
-      {!isStarterPlanComplete && <section className="rounded-2xl border border-blue-500/25 bg-card p-5 shadow-xs lg:p-6" aria-labelledby="plan-start-title">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <Eyebrow>Comece por aqui</Eyebrow>
-            <h3 id="plan-start-title" className="mt-1 font-heading text-lg font-bold text-ink">Agende seu próximo estudo</h3>
-            <p className="mt-1 text-xs leading-relaxed text-muted">Informe o tema e a duração. Você pode escolher disciplina, material e roteiro depois.</p>
-          </div>
-        </div>
-        <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-line pt-4">
-          <button type="button" className={`${buttonPrimaryClass} text-xs`} onClick={() => {
-            setFormError(null);
-            setActiveModal("task");
-          }}>
-            Agendar estudo
-          </button>
-          {!selectedPreparation && <button type="button" className={`${buttonSecondaryClass} text-xs`} onClick={() => {
-            setFormError(null);
-            setMakePrimary(true);
-            setActiveModal("preparation");
-          }}>Adicionar concurso (opcional)</button>}
-          {selectedPreparation && subjects.length === 0 && <button type="button" className={`${buttonSecondaryClass} text-xs`} onClick={() => {
-            setFormError(null);
-            setSubjectParentId("");
-            setActiveModal("subject");
-          }}>Adicionar disciplina (opcional)</button>}
-        </div>
-      </section>}
-
-      {/* Informações de acompanhamento ficam disponíveis sem disputar foco com as ações. */}
-      <details className="rounded-2xl border border-line bg-card shadow-xs">
-        <summary className="cursor-pointer list-none p-4 font-semibold text-ink marker:hidden">
-          <span className="block text-sm">Resumo do plano</span>
-          <span className="mt-1 block text-xs font-normal text-muted">Progresso, data da prova e disciplinas cadastradas</span>
-        </summary>
-        <div className="grid grid-cols-1 gap-3 border-t border-line p-4 sm:grid-cols-3 lg:gap-4">
-        <div className="glass-card rounded-2xl p-4 shadow-xs hover:border-blue-500/40 hover:-translate-y-0.5 transition-all duration-150 ease-out cursor-default">
-          <p className="text-xs font-semibold text-muted">Assuntos marcados como concluídos</p>
-          <p className="mt-1 font-heading text-xl font-extrabold text-ink">
-            {totalSubjects > 0 ? `${completedSubjects} / ${totalSubjects}` : "Sem itens"}
-          </p>
-          {totalSubjects > 0 && (
-            <div
-              className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-paper-deep"
-              role="progressbar"
-              aria-label="Cobertura de teoria concluída"
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={coveragePercent}
-            >
-              <div className="h-full rounded-full bg-blue-600 transition-all" style={{ width: `${coveragePercent}%` }} />
-            </div>
-          )}
-          <p className="mt-2 text-[11px] font-medium text-muted">
-            {totalSubjects > 0
-              ? `${coveragePercent}% concluído · ${startedSubjects} iniciado(s)`
-              : "Cadastre disciplinas e assuntos para iniciar a cobertura."}
-          </p>
-          <p className="mt-1 text-[10px] leading-relaxed text-muted">
-            Acompanhe o que já estudou; este número não mede seu domínio do conteúdo.
-          </p>
-        </div>
-
-        <div className="glass-card rounded-2xl p-4 shadow-xs hover:border-blue-500/40 hover:-translate-y-0.5 transition-all duration-150 ease-out cursor-default">
-          <p className="text-xs font-semibold text-muted">Previsão da Prova</p>
-          <p className="mt-1 font-heading text-xl font-extrabold text-ink tabular-nums">{examDateLabel}</p>
-          <p className="mt-2 text-[11px] font-medium text-orange-600 dark:text-orange-400">{examCountdownLabel}</p>
-        </div>
-
-        <div className="glass-card rounded-2xl p-4 shadow-xs hover:border-blue-500/40 hover:-translate-y-0.5 transition-all duration-150 ease-out cursor-default">
-          <p className="text-xs font-semibold text-muted">Disciplinas cadastradas</p>
-          <p className="mt-1 font-heading text-xl font-extrabold text-ink tabular-nums">
-            {subjects.length} Disciplinas
-          </p>
-          <p className="mt-2 text-[11px] text-muted">Neste concurso</p>
-        </div>
-        </div>
-      </details>
-
-      {selectedPreparation && (
-        <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-line bg-card p-2 shadow-xs" role="tablist" aria-label="Seções do plano">
-          {(
-            [
-              { id: "subjects", label: `Edital & Assuntos (${subjects.length})` },
-              { id: "cycle", label: "Ciclo & Agenda" },
-              { id: "rules", label: "Regras, Pesos & Editais" },
-            ] as const
-          ).map((tab) => {
-            const isSelected = planTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={isSelected}
-                onClick={() => setPlanTab(tab.id)}
-                className={`rounded-xl px-4 py-2 text-xs font-bold transition-colors cursor-pointer ${
-                  isSelected
-                    ? "bg-blue-600 text-white shadow-xs"
-                    : "text-muted hover:bg-paper hover:text-ink"
-                }`}
-              >
-                {tab.label}
-              </button>
-            );
-          })}
-        </div>
+      {isTemplatesOpen && (
+        <NoticeTemplatesPanel
+          selectedPreparation={selectedPreparation}
+          existingSubjects={subjects}
+          onClose={() => setIsTemplatesOpen(false)}
+          onApplied={(prepId, msg) => {
+            setSelectedPreparationId(prepId);
+            setIsTemplatesOpen(false);
+            toast.success(msg);
+            onPlanChanged();
+          }}
+        />
       )}
 
       {/* 3. Modal / Drawer Forms for adding content — always rendered above tab panels */}
@@ -1080,7 +1127,7 @@ export function PlanView({
       )}
 
       {/* 4. Tab panels: Ciclo & Agenda, Regras & Pesos, Edital & Assuntos */}
-      {selectedPreparation && planTab === "cycle" && (
+      {selectedPreparation && effectiveTab === "cycle" && (
         <StudyCyclePanel
           preparationId={selectedPreparation.id}
           timezone={timezone}
@@ -1095,7 +1142,7 @@ export function PlanView({
         />
       )}
 
-      {selectedPreparation && planTab === "rules" && (
+      {selectedPreparation && effectiveTab === "rules" && (
         <div className="grid gap-4">
             <SubjectReusePanel
               key={`reuse-${selectedPreparation.id}`}
@@ -1136,102 +1183,79 @@ export function PlanView({
             </span>
           </div>
 
-          <form className="mt-4 grid gap-4" onSubmit={handleExamConfigSubmit}>
+          <form className="mt-4 grid gap-5" onSubmit={handleExamConfigSubmit}>
             {materialsError && (
               <p className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-600" role="alert">
                 Não foi possível carregar os materiais: {materialsError}
               </p>
             )}
-            {examConfigError && (
-              <p className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-600" role="alert">
-                {examConfigError}
-              </p>
-            )}
-            {examConfigMessage && (
-              <p className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-700 dark:text-emerald-300" role="status">
-                {examConfigMessage}
-              </p>
-            )}
 
-            <div className="grid gap-4 lg:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)]">
-              <label className={fieldClass}>
-                Documento de referência
-                <select
-                  className={selectClass}
-                  value={referenceMaterialId}
-                  onChange={(event) => {
-                    setReferenceMaterialId(event.target.value);
-                    setReferenceDocumentStatus("reference");
-                  }}
-                  disabled={isSavingExamConfig}
-                >
-                  <option value="">Nenhum edital selecionado</option>
-                  {selectedPreparation.referenceMaterialId &&
-                    !materials.some((material) => material.id === selectedPreparation.referenceMaterialId) && (
-                      <option value={selectedPreparation.referenceMaterialId}>
-                        Documento salvo (não carregado)
+            <div className="grid items-start gap-5 lg:grid-cols-2">
+              <div className="grid gap-4">
+                <label className={fieldClass}>
+                  Documento de referência (da Biblioteca)
+                  <select
+                    className={selectClass}
+                    value={referenceMaterialId}
+                    onChange={(event) => {
+                      setReferenceMaterialId(event.target.value);
+                      setReferenceDocumentStatus("reference");
+                    }}
+                    disabled={isSavingExamConfig}
+                  >
+                    <option value="">Nenhum edital selecionado</option>
+                    {selectedPreparation.referenceMaterialId &&
+                      !materials.some((material) => material.id === selectedPreparation.referenceMaterialId) && (
+                        <option value={selectedPreparation.referenceMaterialId}>
+                          Documento salvo (não carregado)
+                        </option>
+                      )}
+                    {materials.map((material) => (
+                      <option key={material.id} value={material.id}>
+                        {material.originalName}{material.sourceUrl ? " · link" : ""}
                       </option>
-                    )}
-                  {materials.map((material) => (
-                    <option key={material.id} value={material.id}>
-                      {material.originalName}{material.sourceUrl ? " · link externo" : ""}
-                    </option>
-                  ))}
-                </select>
-                <span className="text-[11px] font-normal text-muted">
-                  O documento escolhido aparecerá também em Materiais. A vigência é confirmada por você.
-                </span>
-              </label>
-              <button
-                type="button"
-                className={`${buttonSecondaryClass} justify-self-start`}
-                onClick={() => void importMaterialHere("reference")}
-                disabled={Boolean(importingMaterialFor) || isSavingExamConfig}
-              >
-                {importingMaterialFor === "reference" ? "Importando PDF..." : "Selecionar edital em PDF"}
-              </button>
+                    ))}
+                  </select>
+                </label>
 
-              <label className={fieldClass}>
-                Situação do documento
-                <select
-                  className={selectClass}
-                  value={referenceDocumentStatus}
-                  onChange={(event) => setReferenceDocumentStatus(event.target.value as PreparationSummary["referenceDocumentStatus"])}
-                  disabled={isSavingExamConfig || !referenceMaterialId}
-                >
-                  <option value="reference">Documento anterior · referência pré-edital</option>
-                  <option value="current">Edital vigente · confirmado por mim</option>
-                </select>
-                <span className="text-[11px] font-normal text-muted">
-                  Escolher um arquivo não confirma sua vigência. Classifique-o após conferir a publicação.
-                </span>
-              </label>
+                <label className={fieldClass}>
+                  Situação do documento
+                  <select
+                    className={selectClass}
+                    value={referenceDocumentStatus}
+                    onChange={(event) => setReferenceDocumentStatus(event.target.value as PreparationSummary["referenceDocumentStatus"])}
+                    disabled={isSavingExamConfig || !referenceMaterialId}
+                  >
+                    <option value="reference">Referência pré-edital</option>
+                    <option value="current">Edital vigente</option>
+                  </select>
+                </label>
+              </div>
 
               <label className={fieldClass}>
                 Regras da prova
                 <textarea
-                  className={`${textareaClass} min-h-28`}
+                  className={`${textareaClass} min-h-32`}
                   value={examRulesMarkdown}
                   onChange={(event) => setExamRulesMarkdown(event.target.value)}
                   maxLength={20_000}
                   disabled={isSavingExamConfig}
-                  placeholder="Ex.: cada questão vale 1 ponto; penalidade por erro; critérios de desempate..."
+                  placeholder="Ex.: 1 ponto por acerto; 1 errada anula 1 certa; mínimo de 60% por bloco..."
                 />
-                <span className="text-[11px] font-normal text-muted">Markdown opcional para preservar as observações da banca.</span>
               </label>
             </div>
 
-            <div className="grid gap-3">
-              <div>
+            <div className="grid gap-3 border-t border-line pt-4">
+              <div className="flex items-center justify-between gap-2">
                 <h4 className="text-sm font-bold text-ink">Peso oficial por disciplina</h4>
-                <p className="mt-1 text-[11px] text-muted">Deixe em branco quando o edital não informar peso para a disciplina.</p>
+                <span className="text-[11px] text-muted">Opcional</span>
               </div>
               {subjects.length === 0 ? (
-                <p className="rounded-xl border border-dashed border-line p-3 text-xs text-muted">
-                  Cadastre disciplinas para informar os pesos da prova.
+                <p className="rounded-xl border border-dashed border-line p-4 text-center text-xs text-muted">
+                  Cadastre disciplinas na aba <strong>Disciplinas</strong> para definir os pesos da prova.
                 </p>
               ) : (
-                <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
                   {subjects.map((subject) => (
                     <label key={subject.id} className={`${fieldClass} rounded-xl border border-line bg-paper/50 p-3`}>
                       <span className="truncate" title={subject.name}>{subject.name}</span>
@@ -1263,24 +1287,22 @@ export function PlanView({
             </div>
           </form>
         </section>
+        <NoticeStructureExtractor
+          key={`extract-${selectedPreparation.id}`}
+          preparationId={selectedPreparation.id}
+          referenceMaterialId={selectedPreparation.referenceMaterialId}
+          pdfMaterials={materials.filter((item) => item.mimeType === "application/pdf" && !item.sourceUrl)}
+          existingSubjects={subjects}
+          onApplied={(appliedMessage) => {
+            setSubjectActionMessage(appliedMessage);
+            onPlanChanged();
+          }}
+        />
         </div>
       )}
 
-      {(!selectedPreparation || planTab === "subjects") && (
-      <section className="grid gap-5" aria-labelledby="edital-grid-title">
-        {selectedPreparation && (
-          <NoticeStructureExtractor
-            key={`extract-${selectedPreparation.id}`}
-            preparationId={selectedPreparation.id}
-            referenceMaterialId={selectedPreparation.referenceMaterialId}
-            pdfMaterials={materials.filter((item) => item.mimeType === "application/pdf" && !item.sourceUrl)}
-            existingSubjects={subjects}
-            onApplied={(appliedMessage) => {
-              setSubjectActionMessage(appliedMessage);
-              onPlanChanged();
-            }}
-          />
-        )}
+      {(!selectedPreparation || effectiveTab === "subjects") && (
+      <section className="grid gap-4" aria-labelledby="edital-grid-title">
         <div className="grid gap-2 border-b border-line pb-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -1289,9 +1311,30 @@ export function PlanView({
                 Disciplinas e assuntos
               </h3>
             </div>
-            <span className="font-mono text-xs font-bold text-ink">
-              {totalSubjects > 0 ? `${coveragePercent}% concluído · ${completedSubjects} de ${totalSubjects} tópicos` : "0 tópicos"}
-            </span>
+            <div className="flex flex-wrap items-center gap-3">
+              {parentIdsWithChildren.length > 0 && (
+                <button
+                  type="button"
+                  onClick={toggleAllTreeNodes}
+                  className={`${buttonQuietClass} inline-flex min-h-8 items-center gap-1 px-2.5 py-1 text-xs`}
+                >
+                  {allTreeExpanded ? (
+                    <>
+                      <FiChevronDown className="size-3.5" aria-hidden="true" />
+                      <span>Recolher assuntos</span>
+                    </>
+                  ) : (
+                    <>
+                      <FiChevronRight className="size-3.5" aria-hidden="true" />
+                      <span>Expandir assuntos</span>
+                    </>
+                  )}
+                </button>
+              )}
+              <span className="font-mono text-xs font-bold text-ink">
+                {totalSubjects > 0 ? `${coveragePercent}% concluído · ${completedSubjects} de ${totalSubjects} tópicos` : "0 tópicos"}
+              </span>
+            </div>
           </div>
           {totalSubjects > 0 && (
             <div className="h-2 w-full overflow-hidden rounded-full bg-paper-deep" role="progressbar" aria-valuenow={coveragePercent} aria-valuemin={0} aria-valuemax={100}>
@@ -1300,21 +1343,57 @@ export function PlanView({
           )}
         </div>
 
-        {currentPlan.preparations.length === 0 ? (
+        {activeHubSubjectId && selectedPreparation && subjects.some((item) => item.id === activeHubSubjectId) ? (
+          <SubjectHubPanel
+            subject={subjects.find((item) => item.id === activeHubSubjectId)!}
+            preparationId={selectedPreparation.id}
+            allSubjects={subjects}
+            timezone={timezone}
+            onBack={() => setActiveHubSubjectId(null)}
+            onPlanChanged={onPlanChanged}
+            onScheduleStudy={(targetSubject) => {
+              setActiveHubSubjectId(null);
+              setTaskSubjectId(targetSubject.id);
+              setTaskTitle(`Estudo focado de ${targetSubject.name}`);
+              setActiveModal("task");
+            }}
+            onOpenSubjectQuestions={onOpenSubjectQuestions}
+          />
+        ) : (
+        <>
+        <form onSubmit={handleQuickAddDiscipline} className="flex flex-wrap items-center gap-2 rounded-2xl border border-line bg-card p-3.5 shadow-xs">
+          <input
+            type="text"
+            className={`${inputClass} min-w-56 flex-1`}
+            placeholder="Adicionar disciplina rapidamente (ex.: Língua Portuguesa, Direito Constitucional...)"
+            value={quickSubjectName}
+            onChange={(event) => setQuickSubjectName(event.target.value)}
+            disabled={isQuickAddingSubject}
+          />
+          <button
+            type="submit"
+            className={`${buttonPrimaryClass} inline-flex items-center gap-1.5 text-xs`}
+            disabled={isQuickAddingSubject || !quickSubjectName.trim()}
+          >
+            <FiPlus className="size-3.5" aria-hidden="true" />
+            <span>{isQuickAddingSubject ? "Adicionando..." : "Adicionar disciplina"}</span>
+          </button>
+        </form>
+
+        {subjects.length === 0 ? (
           <div className="glass-card rounded-2xl p-8 text-center">
-            <h4 className="font-heading text-base font-bold text-ink">Nenhum concurso ou preparação cadastrado</h4>
-            <p className="mt-1 text-sm text-muted">Use “Adicionar concurso” acima para criar seu concurso ou clique direto em “Agendar estudo”.</p>
-          </div>
-        ) : subjects.length === 0 ? (
-          <div className="glass-card rounded-2xl p-8 text-center">
-            <p className="text-sm text-muted">Nenhuma disciplina cadastrada ainda. Use “+ Nova Disciplina” acima ou extraia a estrutura do edital.</p>
+            <h4 className="font-heading text-base font-bold text-ink">Nenhuma disciplina cadastrada ainda</h4>
+            <p className="mt-1 text-sm text-muted">Digite o nome da disciplina acima (ex.: Português) para criar e abrir a aba completa dela com questões, materiais e notas.</p>
           </div>
         ) : (
           <div className="grid gap-1.5">
             {orderedSubjects.map(({ subject: subj, depth }) => {
+              if (!isSubjectVisibleInTree(subj)) return null;
               const isExpanded = expandedSubjectId === subj.id;
+              const childCount = childrenCountByParent.get(subj.id) ?? 0;
+              const isChildrenExpanded = Boolean(expandedTreeIds[subj.id]);
               const parentName = subj.parentId
-                ? subjects.find((item) => item.id === subj.parentId)?.name ?? null
+                ? subjectsById.get(subj.parentId)?.name ?? null
                 : null;
               const statusBadge =
                 subj.studyStatus === "theory_completed"
@@ -1330,10 +1409,42 @@ export function PlanView({
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-                      <h4 className="truncate font-heading text-sm font-bold text-ink">{subj.name}</h4>
+                      {childCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => toggleTreeNode(subj.id)}
+                          aria-expanded={isChildrenExpanded}
+                          aria-label={`${isChildrenExpanded ? "Recolher" : "Expandir"} ${childCount} assunto(s) de ${subj.name}`}
+                          className="inline-flex size-6 shrink-0 items-center justify-center rounded-lg border border-line bg-paper text-muted transition-colors hover:border-blue-500/50 hover:text-ink cursor-pointer"
+                          title={isChildrenExpanded ? "Recolher assuntos" : "Expandir assuntos"}
+                        >
+                          {isChildrenExpanded ? (
+                            <FiChevronDown className="size-3.5" aria-hidden="true" />
+                          ) : (
+                            <FiChevronRight className="size-3.5" aria-hidden="true" />
+                          )}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setActiveHubSubjectId(subj.id)}
+                        className="truncate text-left font-heading text-sm font-bold text-ink hover:text-blue-500 transition-colors cursor-pointer"
+                        title={`Abrir aba de ${subj.name} (questões, materiais e notas)`}
+                      >
+                        {subj.name}
+                      </button>
                       <span className="shrink-0 rounded-full border border-line bg-paper px-2 py-0.5 text-[10px] font-semibold text-muted">
                         {subj.parentId ? "Subassunto" : "Disciplina"}
                       </span>
+                      {childCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => toggleTreeNode(subj.id)}
+                          className="shrink-0 rounded-full border border-blue-500/30 bg-blue-500/10 px-2 py-0.5 text-[10px] font-semibold text-blue-600 transition-colors hover:bg-blue-500/20 dark:text-blue-400 cursor-pointer"
+                        >
+                          {childCount} {childCount === 1 ? "assunto" : "assuntos"}
+                        </button>
+                      )}
                       {statusBadge && (
                         <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${statusBadge.cls}`}>
                           {statusBadge.label}
@@ -1345,6 +1456,15 @@ export function PlanView({
                     </div>
 
                     <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setActiveHubSubjectId(subj.id)}
+                        className={`${buttonSecondaryClass} inline-flex min-h-8 items-center gap-1.5 px-2.5 py-1 text-xs`}
+                        title={`Ver questões, materiais e notas de ${subj.name}`}
+                      >
+                        <FiFolder className="size-3.5" aria-hidden="true" />
+                        <span>Abrir</span>
+                      </button>
                       <div className="inline-flex items-center gap-1 rounded-lg border border-line bg-paper p-0.5 text-[11px]" role="group" aria-label={`Progresso de ${subj.name}`}>
                         <button
                           type="button"
@@ -1536,6 +1656,8 @@ export function PlanView({
               );
             })}
           </div>
+        )}
+        </>
         )}
       </section>
       )}

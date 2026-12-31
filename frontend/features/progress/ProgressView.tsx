@@ -1,4 +1,6 @@
 import { useMemo, useState, useEffect } from "react";
+import { FiCheck, FiClock, FiPlus, FiStar } from "react-icons/fi";
+import { toast } from "sonner";
 import {
   createPreparation,
   createExternalQuestionBatch,
@@ -10,7 +12,8 @@ import {
   getGamificationOverview,
   getQuestionPerformance,
   getStudyPlan,
-  getStudyProgress,
+  getStudyProgressWithPeriod,
+  type ProgressPeriodAnalytics,
 } from "../../shared/api";
 import type {
   ExternalQuestionBatchSummary,
@@ -77,9 +80,16 @@ export function ProgressView({ refreshKey, showGamification, timezone, onOpenTod
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [retryVersion, setRetryVersion] = useState(0);
-  const [actionMessage, setActionMessage] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const setActionMessage = (msg: string | null) => {
+    if (msg) toast.success(msg);
+  };
+  const setActionError = (msg: string | null) => {
+    if (msg) toast.error(msg);
+  };
   const [isManualFormOpen, setIsManualFormOpen] = useState(false);
+  const [progressTab, setProgressTab] = useState<"overview" | "history">("overview");
+  const [periodDays, setPeriodDays] = useState<7 | 30 | 90 | "all">(7);
+  const [periodAnalytics, setPeriodAnalytics] = useState<ProgressPeriodAnalytics | null>(null);
   const [manualTitle, setManualTitle] = useState("");
   const [manualDate, setManualDate] = useState(() => dateKeyForTimezone(timezone));
   const [manualMinutes, setManualMinutes] = useState("30");
@@ -137,9 +147,10 @@ export function ProgressView({ refreshKey, showGamification, timezone, onOpenTod
       }
 
       try {
-        const loadedSummary = await getStudyProgress({ asOfDate: todayKey });
+        const loadedSummary = await getStudyProgressWithPeriod(todayKey, periodDays);
         if (!cancelled) {
           setSummary(loadedSummary);
+          setPeriodAnalytics(loadedSummary.periodAnalytics ?? null);
           setError(null);
         }
       } catch (operationError: unknown) {
@@ -182,7 +193,7 @@ export function ProgressView({ refreshKey, showGamification, timezone, onOpenTod
     return () => {
       cancelled = true;
     };
-  }, [refreshKey, retryVersion, showGamification, timezone]);
+  }, [refreshKey, retryVersion, showGamification, timezone, periodDays]);
 
   const levelInfo = useMemo(() => {
     return calculateLevel(summary?.totalXp ?? 0);
@@ -353,76 +364,82 @@ export function ProgressView({ refreshKey, showGamification, timezone, onOpenTod
   };
 
   return (
-    <div className="grid gap-6">
-      {/* 1. Hero Header Banner */}
-      <section className="glass-hero relative overflow-hidden rounded-3xl p-6 text-white shadow-xl lg:p-8 border border-white/12">
-        <div className="relative z-10 grid gap-4 max-w-3xl">
-          <div className="flex flex-wrap items-center gap-3">
-            <span className="rounded-full bg-blue-500/20 border border-blue-400/30 px-3 py-1 text-xs font-bold uppercase tracking-wider text-blue-300 backdrop-blur-xs">
-              Seu progresso
-            </span>
-            <span className="text-xs font-medium text-slate-300/85">
-              Seus registros de estudo neste espaço
-            </span>
-          </div>
-
+    <div className="grid gap-5">
+      {/* 1. Cabeçalho compacto */}
+      <section className="rounded-2xl border border-line bg-card p-5 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <h2 className="font-heading text-2xl lg:text-3xl font-bold leading-tight tracking-tight text-white">
-              Seu progresso de estudo
+            <h2 className="font-heading text-xl font-extrabold tracking-tight text-ink">
+              Progresso de estudo
             </h2>
-            <p className="mt-2 text-sm leading-relaxed text-slate-200/85 max-w-2xl text-pretty">
-              Veja quanto estudou e acompanhe suas sessões ao longo do tempo.
+            <p className="mt-1 text-xs text-muted">
+              Acompanhe horas líquidas, constância semanal e desempenho em questões.
             </p>
           </div>
 
-          <details className="justify-self-start">
-          <summary className={`${buttonOutlineLightClass} cursor-pointer list-none`}>Registrar atividade ou baixar relatório</summary>
-          <div className="mt-2 grid gap-2 rounded-xl border border-line bg-card p-2 text-ink shadow-lg">
-          <button
-            type="button"
-            className={`${buttonPrimaryClass} justify-self-start`}
-            onClick={() => {
-              setIsManualFormOpen((current) => !current);
-              setActionError(null);
-              setActionMessage(null);
-            }}
-          >
-            {isManualFormOpen ? "Fechar registro manual" : "Registrar estudo feito fora do app"}
-          </button>
-          <button
-            type="button"
-            className={`${buttonSecondaryClass} justify-self-start`}
-            onClick={() => {
-              setIsExternalFormOpen((current) => !current);
-              setActionError(null);
-              setActionMessage(null);
-            }}
-          >
-            {isExternalFormOpen ? "Fechar registro de questões" : "Registrar questões de outra plataforma"}
-          </button>
-          <button
-            type="button"
-            className={`${buttonSecondaryClass} justify-self-start`}
-            onClick={() => void handleExportCsv()}
-            disabled={isExportingCsv}
-          >
-            {isExportingCsv ? "Preparando..." : "Baixar relatório (CSV)"}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex items-center gap-1 rounded-xl border border-line bg-paper p-1 text-xs" role="group" aria-label="Período do relatório">
+              {(
+                [
+                  { id: 7, label: "7d" },
+                  { id: 30, label: "30d" },
+                  { id: 90, label: "90d" },
+                  { id: "all", label: "Tudo" },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={String(opt.id)}
+                  type="button"
+                  aria-pressed={periodDays === opt.id}
+                  onClick={() => setPeriodDays(opt.id)}
+                  className={`rounded-lg px-2.5 py-1 font-semibold transition-colors cursor-pointer ${
+                    periodDays === opt.id ? "bg-card text-ink shadow-xs" : "text-muted hover:text-ink"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            <div className="inline-flex items-center gap-1 rounded-xl border border-line bg-paper p-1 text-xs" role="tablist" aria-label="Abas de progresso">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={progressTab === "overview"}
+                onClick={() => setProgressTab("overview")}
+                className={`rounded-lg px-3 py-1.5 font-semibold transition-colors cursor-pointer ${
+                  progressTab === "overview" ? "bg-blue-600 text-white shadow-xs" : "text-muted hover:text-ink"
+                }`}
+              >
+                Visão geral
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={progressTab === "history"}
+                onClick={() => setProgressTab("history")}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-semibold transition-colors cursor-pointer ${
+                  progressTab === "history" ? "bg-blue-600 text-white shadow-xs" : "text-muted hover:text-ink"
+                }`}
+              >
+                <FiClock className="size-3.5" aria-hidden="true" />
+                <span>Histórico ({summary.recentSessions.length})</span>
+              </button>
+            </div>
+            <button
+              type="button"
+              className={`${buttonPrimaryClass} inline-flex items-center gap-1.5 text-xs`}
+              onClick={() => {
+                setIsManualFormOpen((current) => !current);
+                setActionError(null);
+                setActionMessage(null);
+              }}
+            >
+              <FiPlus className="size-3.5" aria-hidden="true" />
+              <span>{isManualFormOpen ? "Fechar registro" : "Registrar estudo manual"}</span>
+            </button>
           </div>
-          </details>
         </div>
       </section>
-
-      {actionError ? (
-        <p className="rounded-xl border border-danger-line bg-danger-soft px-4 py-3 text-sm text-danger" role="alert">
-          {actionError}
-        </p>
-      ) : null}
-      {actionMessage ? (
-        <p className="rounded-xl border border-success-line bg-success-soft px-4 py-3 text-sm text-forest-ink" role="status">
-          {actionMessage}
-        </p>
-      ) : null}
 
       {isManualFormOpen ? (
         <section className="glass-card rounded-2xl p-5 lg:p-6" aria-labelledby="manual-study-heading">
@@ -634,47 +651,58 @@ export function ProgressView({ refreshKey, showGamification, timezone, onOpenTod
 
         return (
           <>
-            <section className="grid gap-4 sm:grid-cols-3" aria-label="Indicadores principais">
-              <div className="glass-card rounded-2xl p-5 shadow-xs">
-                <Eyebrow>Horas Líquidas (7 dias)</Eyebrow>
-                <p className="mt-2 font-heading text-3xl font-extrabold text-ink tabular-nums">
-                  {formatDuration(summary.lastSevenDays.effectiveSeconds)}
+            <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" aria-label="Indicadores principais">
+              <div className="rounded-2xl border border-line bg-card p-4 shadow-xs">
+                <Eyebrow>Horas Líquidas ({periodDays === "all" ? "Total" : `${periodDays}d`})</Eyebrow>
+                <p className="mt-1.5 font-heading text-2xl font-extrabold text-ink tabular-nums">
+                  {formatDuration(periodAnalytics?.effectiveSeconds ?? summary.lastSevenDays.effectiveSeconds)}
                 </p>
-                <p className="mt-1 text-xs text-muted">
-                  {summary.lastSevenDays.completedSessions} sessões · Total acumulado: {formatDuration(summary.effectiveSeconds)}
+                <p className="mt-1 text-[11px] text-muted">
+                  {periodAnalytics?.sessionsCount ?? summary.completedSessions} sessões · Eficiência: <strong className="text-ink">{periodAnalytics?.efficiencyPercent ?? 100}%</strong>
                 </p>
               </div>
-              <div className="glass-card rounded-2xl p-5 shadow-xs">
+              <div className="rounded-2xl border border-line bg-card p-4 shadow-xs">
                 <Eyebrow>Questões Resolvidas</Eyebrow>
-                <p className="mt-2 font-heading text-3xl font-extrabold text-ink tabular-nums">
+                <p className="mt-1.5 font-heading text-2xl font-extrabold text-ink tabular-nums">
                   {totalGraded}
                 </p>
-                <p className="mt-1 text-xs text-muted">
+                <p className="mt-1 text-[11px] text-muted">
                   <span className="font-semibold text-emerald-600 dark:text-emerald-400">{totalCorrect} acertos</span> · <span className="font-semibold text-red-600 dark:text-red-400">{totalWrong} erros</span>
                 </p>
               </div>
-              <div className="glass-card rounded-2xl p-5 shadow-xs">
-                <Eyebrow>Taxa de Acerto Geral</Eyebrow>
-                <p className={`mt-2 font-heading text-3xl font-extrabold tabular-nums ${accuracyColor}`}>
+              <div className="rounded-2xl border border-line bg-card p-4 shadow-xs">
+                <Eyebrow>Taxa de Acerto</Eyebrow>
+                <p className={`mt-1.5 font-heading text-2xl font-extrabold tabular-nums ${accuracyColor}`}>
                   {accuracy === null ? "—" : `${accuracy}%`}
                 </p>
-                <p className="mt-1 text-xs text-muted">
-                  {accuracy === null ? "Resolva questões para calcular" : accuracy >= 80 ? "Excelente desempenho" : accuracy >= 70 ? "Bom nível · atenção às revisões" : "Foco nos pontos fracos abaixo"}
+                <p className="mt-1 text-[11px] text-muted">
+                  {accuracy === null ? "Resolva questões para calcular" : accuracy >= 80 ? "Excelente desempenho" : accuracy >= 70 ? "Bom nível" : "Foco nos pontos fracos"}
+                </p>
+              </div>
+              <div className="rounded-2xl border border-line bg-card p-4 shadow-xs">
+                <Eyebrow>Sequência</Eyebrow>
+                <p className="mt-1.5 font-heading text-2xl font-extrabold text-ink tabular-nums">
+                  {summary.streak.currentPlannedDays} {summary.streak.currentPlannedDays === 1 ? "dia" : "dias"}
+                </p>
+                <p className="mt-1 text-[11px] text-muted">
+                  Recorde: {summary.streak.longestPlannedDays} {summary.streak.longestPlannedDays === 1 ? "dia" : "dias"} · {summary.lastSevenDays.completedReviews} revisões/sem
                 </p>
               </div>
             </section>
 
-            <section className="glass-card rounded-2xl p-5 lg:p-6" aria-labelledby="weekly-summary-title">
+            {progressTab === "overview" && (
+            <div className="grid gap-5 lg:grid-cols-2">
+            <section className="rounded-2xl border border-line bg-card p-5 shadow-xs" aria-labelledby="weekly-summary-title">
               <div className="flex flex-wrap items-end justify-between gap-2">
                 <div>
                   <Eyebrow>Constância semanal</Eyebrow>
-                  <h3 id="weekly-summary-title" className="mt-1 font-heading text-lg font-bold text-ink">Últimos 7 dias</h3>
+                  <h3 id="weekly-summary-title" className="mt-1 font-heading text-base font-bold text-ink">Últimos 7 dias</h3>
                 </div>
                 <span className="text-xs text-muted">
-                  {summary.lastSevenDays.completedReviews} revisões concluídas na semana
+                  {summary.lastSevenDays.completedReviews} revisões na semana
                 </span>
               </div>
-              <div className="mt-5 grid grid-cols-7 items-end gap-2 sm:gap-3" role="img" aria-label="Gráfico de barras de horas estudadas nos últimos 7 dias">
+              <div className="mt-4 grid grid-cols-7 items-end gap-2" role="img" aria-label="Gráfico de barras de horas estudadas nos últimos 7 dias">
                 {bars.map((bar) => {
                   const pct = bar.seconds > 0 ? Math.max(8, Math.round((bar.seconds / maxBarSeconds) * 100)) : 3;
                   return (
@@ -682,7 +710,7 @@ export function ProgressView({ refreshKey, showGamification, timezone, onOpenTod
                       <span className="font-mono text-[10px] font-semibold text-muted tabular-nums">
                         {bar.seconds > 0 ? `${Math.round(bar.seconds / 60)}m` : "0m"}
                       </span>
-                      <div className="flex h-28 w-full max-w-12 items-end rounded-lg bg-paper-deep p-1">
+                      <div className="flex h-24 w-full max-w-10 items-end rounded-lg bg-paper-deep p-1">
                         <div
                           className={`w-full rounded-md transition-all duration-300 ${bar.isToday ? "bg-blue-500" : bar.seconds > 0 ? "bg-blue-600/70" : "bg-line"}`}
                           style={{ height: `${pct}%` }}
@@ -697,16 +725,15 @@ export function ProgressView({ refreshKey, showGamification, timezone, onOpenTod
               </div>
             </section>
 
-            <section className="glass-card rounded-2xl p-5 lg:p-6" aria-labelledby="heatmap-title">
+            <section className="rounded-2xl border border-line bg-card p-5 shadow-xs" aria-labelledby="heatmap-title">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <Eyebrow>Mapa de calor</Eyebrow>
-                  <h3 id="heatmap-title" className="mt-1 font-heading text-base font-bold text-ink">Consistência de estudo (16 semanas)</h3>
+                  <h3 id="heatmap-title" className="mt-1 font-heading text-base font-bold text-ink">Últimas 16 semanas</h3>
                 </div>
-                <div className="flex flex-wrap items-center gap-3 text-xs text-muted">
-                  <span><strong className="text-ink">{activeDaysCount}</strong> dias estudados</span>
-                  <span>Sequência atual: <strong className="text-ink">{summary.streak.currentPlannedDays}d</strong></span>
-                </div>
+                <span className="text-xs text-muted">
+                  <strong className="text-ink">{activeDaysCount}</strong> dias estudados
+                </span>
               </div>
               <div
                 className="mt-4 grid grid-flow-col grid-rows-7 gap-1 overflow-x-auto pb-1"
@@ -734,11 +761,102 @@ export function ProgressView({ refreshKey, showGamification, timezone, onOpenTod
                 })}
               </div>
             </section>
+            </div>
+            )}
+
+            {progressTab === "overview" && periodAnalytics && (
+              <div className="grid gap-5 lg:grid-cols-2">
+                {/* Distribuição por tipo de estudo */}
+                <section className="rounded-2xl border border-line bg-card p-5 shadow-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <Eyebrow>Distribuição ({periodDays === "all" ? "Total" : `${periodDays} dias`})</Eyebrow>
+                      <h3 className="mt-1 font-heading text-base font-bold text-ink">Por tipo de estudo</h3>
+                    </div>
+                    <span className="text-xs text-muted">
+                      {periodAnalytics.pagesRead > 0 ? `${periodAnalytics.pagesRead} págs` : ""}
+                      {periodAnalytics.pagesRead > 0 && periodAnalytics.videoLessonsCount > 0 ? " · " : ""}
+                      {periodAnalytics.videoLessonsCount > 0 ? `${periodAnalytics.videoLessonsCount} aulas` : ""}
+                    </span>
+                  </div>
+                  {periodAnalytics.byCategory.length === 0 ? (
+                    <p className="mt-4 rounded-xl border border-dashed border-line p-4 text-center text-xs text-muted">
+                      Conclua sessões categorizadas (Teoria, Questões, Revisão, Lei seca) para ver a distribuição.
+                    </p>
+                  ) : (
+                    <div className="mt-4 grid gap-2.5">
+                      {periodAnalytics.byCategory.map((cat) => (
+                        <div key={cat.category} className="grid gap-1">
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="font-semibold text-ink">{cat.category}</span>
+                            <span className="font-mono text-muted tabular-nums">
+                              {formatDuration(cat.effectiveSeconds)} ({cat.percent}%)
+                            </span>
+                          </div>
+                          <div className="h-2 w-full overflow-hidden rounded-full bg-paper-deep">
+                            <div
+                              className="h-full rounded-full bg-blue-600 transition-all duration-300"
+                              style={{ width: `${Math.max(4, cat.percent)}%` }}
+                            />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
+
+                {/* Metas semanal e mensal */}
+                <section className="rounded-2xl border border-line bg-card p-5 shadow-xs">
+                  <Eyebrow>Metas de horas</Eyebrow>
+                  <h3 className="mt-1 font-heading text-base font-bold text-ink">Semanal e mensal</h3>
+                  <div className="mt-4 grid gap-4">
+                    <div>
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-semibold text-ink">Meta semanal</span>
+                        <span className="font-mono font-bold text-ink tabular-nums">
+                          {formatDuration(summary.lastSevenDays.effectiveSeconds)} / {Math.round(periodAnalytics.weeklyGoalMinutes / 60)}h (
+                          {Math.min(100, Math.round((summary.lastSevenDays.effectiveSeconds / Math.max(60, periodAnalytics.weeklyGoalMinutes * 60)) * 100))}%)
+                        </span>
+                      </div>
+                      <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-paper-deep">
+                        <div
+                          className="h-full rounded-full bg-emerald-500 transition-all duration-300"
+                          style={{
+                            width: `${Math.min(100, Math.round((summary.lastSevenDays.effectiveSeconds / Math.max(60, periodAnalytics.weeklyGoalMinutes * 60)) * 100))}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-semibold text-ink">Meta mensal</span>
+                        <span className="font-mono font-bold text-ink tabular-nums">
+                          {formatDuration(periodAnalytics.currentMonthEffectiveSeconds)} / {Math.round(periodAnalytics.monthlyGoalMinutes / 60)}h (
+                          {Math.min(100, Math.round((periodAnalytics.currentMonthEffectiveSeconds / Math.max(60, periodAnalytics.monthlyGoalMinutes * 60)) * 100))}%)
+                        </span>
+                      </div>
+                      <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-paper-deep">
+                        <div
+                          className="h-full rounded-full bg-blue-500 transition-all duration-300"
+                          style={{
+                            width: `${Math.min(100, Math.round((periodAnalytics.currentMonthEffectiveSeconds / Math.max(60, periodAnalytics.monthlyGoalMinutes * 60)) * 100))}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+                    <p className="text-[11px] text-muted">
+                      Ajuste suas metas de horas em <strong>Hoje → Rotina semanal</strong>.
+                    </p>
+                  </div>
+                </section>
+              </div>
+            )}
           </>
         );
       })()}
 
-      <section className="glass-card rounded-2xl p-5 lg:p-6" aria-labelledby="question-performance-title">
+      {progressTab === "overview" && (
+      <section className="rounded-2xl border border-line bg-card p-5 shadow-xs" aria-labelledby="question-performance-title">
         <div className="border-b border-line pb-3">
           <Eyebrow>Questões</Eyebrow>
           <h3 id="question-performance-title" className="mt-1 font-heading text-lg font-bold text-ink">Seu desempenho em questões</h3>
@@ -830,11 +948,13 @@ export function ProgressView({ refreshKey, showGamification, timezone, onOpenTod
           </>
         )}
       </section>
+      )}
 
-      {/* 2. XP level and recent activity */}
-      <div className="grid gap-6">
+      {/* 2. XP level (optional gamification) */}
+      {progressTab === "overview" && showGamification && (
+      <div className="grid gap-5">
         {showGamification && (
-          <section className="glass-card rounded-2xl p-5 lg:p-6 shadow-xs flex flex-col justify-between">
+          <section className="rounded-2xl border border-line bg-card p-5 shadow-xs flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between border-b border-line pb-3 mb-4">
               <div>
@@ -843,7 +963,7 @@ export function ProgressView({ refreshKey, showGamification, timezone, onOpenTod
               </div>
               <div className="flex items-center gap-1.5 rounded-xl bg-orange-500/10 border border-orange-500/30 px-3 py-1 text-xs font-extrabold text-orange-600 dark:text-orange-400">
                 <span>Nível {levelInfo.level}</span>
-                <span>★</span>
+                <FiStar className="size-3.5" aria-hidden="true" />
               </div>
             </div>
 
@@ -886,41 +1006,11 @@ export function ProgressView({ refreshKey, showGamification, timezone, onOpenTod
         )}
 
       </div>
+      )}
 
-      {/* 3. Metrics Row - 4 Tactile Stats Cards */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 lg:gap-4">
-
-        <div className="glass-card rounded-2xl p-4 shadow-xs hover:border-blue-500/40 hover:-translate-y-0.5 transition-all duration-150 ease-out cursor-default">
-          <p className="text-xs font-semibold text-muted">Sessões finalizadas</p>
-          <p className="mt-1 font-heading text-xl font-extrabold text-ink tabular-nums">
-            {summary.completedSessions}
-          </p>
-          <p className="mt-2 text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold">
-            Salvas neste espaço
-          </p>
-        </div>
-
-        <div className="glass-card rounded-2xl p-4 shadow-xs hover:border-blue-500/40 hover:-translate-y-0.5 transition-all duration-150 ease-out cursor-default">
-          <p className="text-xs font-semibold text-muted">Tempo estudado</p>
-          <p className="mt-1 font-heading text-xl font-extrabold text-ink tabular-nums font-mono">
-            {formatDuration(summary.effectiveSeconds)}
-          </p>
-          <p className="mt-2 text-[11px] text-muted">Tempo líquido sem pausas</p>
-        </div>
-
-        <div className="glass-card rounded-2xl p-4 shadow-xs hover:border-blue-500/40 hover:-translate-y-0.5 transition-all duration-150 ease-out cursor-default">
-          <p className="text-xs font-semibold text-muted">Sequência de estudo</p>
-          <p className="mt-1 font-heading text-xl font-extrabold text-ink tabular-nums">
-            {summary.streak.currentPlannedDays} {summary.streak.currentPlannedDays === 1 ? "dia" : "dias"}
-          </p>
-          <p className="mt-2 text-[11px] leading-relaxed text-muted">
-            Recorde: {summary.streak.longestPlannedDays} {summary.streak.longestPlannedDays === 1 ? "dia" : "dias"}. Conta tarefas concluídas ou parciais; dias sem tarefa não interrompem.
-          </p>
-        </div>
-      </div>
-
-      {/* 4. Recent activity by subject */}
-      <section className="glass-card rounded-2xl p-5 lg:p-6 shadow-xs">
+      {/* 3. Recent activity by subject */}
+      {progressTab === "overview" && (
+      <section className="rounded-2xl border border-line bg-card p-5 shadow-xs">
         <div className="flex items-center justify-between border-b border-line pb-3 mb-4">
           <div>
             <Eyebrow>Atividade Registrada</Eyebrow>
@@ -952,9 +1042,11 @@ export function ProgressView({ refreshKey, showGamification, timezone, onOpenTod
           </div>
         )}
       </section>
+      )}
 
       {/* 5. History of Recent Sessions */}
-      <section className="glass-card rounded-2xl p-5 lg:p-6 shadow-xs">
+      {progressTab === "history" && (
+      <section className="rounded-2xl border border-line bg-card p-5 shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-4">
           <div>
             <Eyebrow>Histórico de Sessões</Eyebrow>
@@ -977,7 +1069,7 @@ export function ProgressView({ refreshKey, showGamification, timezone, onOpenTod
               >
                 <div className="flex items-center gap-3.5 min-w-0">
                   <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-blue-600/10 text-blue-600 font-bold text-xs border border-blue-500/20">
-                    ✓
+                    <FiCheck className="size-4" aria-hidden="true" />
                   </div>
                   <div className="min-w-0 flex-1">
                     <h4 className="truncate font-bold text-xs text-ink">{session.taskTitle}</h4>
@@ -1085,6 +1177,7 @@ export function ProgressView({ refreshKey, showGamification, timezone, onOpenTod
           </div>
         )}
       </section>
+      )}
     </div>
   );
 }

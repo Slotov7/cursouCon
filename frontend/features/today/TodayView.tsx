@@ -1,13 +1,20 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { FiCalendar, FiCheck, FiChevronDown, FiPause, FiPlay, FiSliders, FiVolume2, FiVolumeX } from "react-icons/fi";
+import { toast } from "sonner";
 import {
   acceptStudyCycleAction,
+  createPreparation,
   finishStudySession,
   getDesktopErrorMessage,
   getMaterials,
+  getStudyProgressWithPeriod,
+  getStudyRoutine,
+  httpRequest,
   openMaterial,
   pauseStudySession,
   rescheduleStudyTask,
   resumeStudySession,
+  saveStudyRoutine,
   saveStudySessionReflection,
   skipStudyTask,
   startStudySession,
@@ -35,6 +42,13 @@ import { ReviewQueue } from "./ReviewQueue";
 import { StudyReviewHub } from "./StudyReviewHub";
 import { StudyRecommendation } from "./StudyRecommendation";
 import { ExamPriority } from "./ExamPriority";
+import { WeeklyRoutinePanel } from "./WeeklyRoutinePanel";
+import {
+  getPendingRoutineItemsForDate,
+  getWeekdayFromIsoDate,
+  WEEKDAY_FULL,
+  type WeeklyRoutineItem,
+} from "./weeklyRoutine";
 import {
   nextCalendarDate,
   proposeStudyDayAdjustment,
@@ -84,8 +98,12 @@ export function TodayView({
   onOpenSubjectQuestions,
   pomodoro,
 }: TodayViewProps) {
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [actionMessage, setActionMessage] = useState<string | null>(null);
+  const setActionError = (msg: string | null) => {
+    if (msg) toast.error(msg);
+  };
+  const setActionMessage = (msg: string | null) => {
+    if (msg) toast.success(msg);
+  };
   const [pendingTaskId, setPendingTaskId] = useState<string | null>(null);
   const [isAcceptingCycleAction, setIsAcceptingCycleAction] = useState(false);
   const [reviewOn, setReviewOn] = useState("");
@@ -159,6 +177,119 @@ export function TodayView({
   }, [activeSession?.id, activeSession?.status, activeSession?.effectiveSeconds]);
 
   const tasksToRender = dailyPlan?.tasks ?? [];
+  const todayIsoDate = dailyPlan?.date ?? dateKeyForTimezone(timezone);
+  const todayWeekday = getWeekdayFromIsoDate(todayIsoDate);
+  const [weeklyRoutine, setWeeklyRoutine] = useState<WeeklyRoutineItem[]>([]);
+  const [weeklyGoalMinutes, setWeeklyGoalMinutes] = useState(1200);
+  const [monthlyGoalMinutes, setMonthlyGoalMinutes] = useState(4800);
+  const [reviewIntervalsDays, setReviewIntervalsDays] = useState<number[]>([1, 7, 30]);
+  const [weeklyStudiedSeconds, setWeeklyStudiedSeconds] = useState<number | null>(null);
+  const [autoScheduleReviews, setAutoScheduleReviews] = useState(true);
+  const [sessionPagesRead, setSessionPagesRead] = useState("");
+  const [sessionVideoLessons, setSessionVideoLessons] = useState("");
+  const [isRoutineOpen, setIsRoutineOpen] = useState(false);
+  const [isPomodoroSettingsOpen, setIsPomodoroSettingsOpen] = useState(false);
+  const [quickSubjectId, setQuickSubjectId] = useState<string>("");
+  const [quickTopic, setQuickTopic] = useState("");
+  const [quickMinutes, setQuickMinutes] = useState("45");
+  const [isQuickStarting, setIsQuickStarting] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.all([
+      getStudyRoutine().catch(() => null),
+      getStudyProgressWithPeriod(todayIsoDate, 7).catch(() => null),
+    ]).then(([routineData, progressData]) => {
+      if (cancelled) return;
+      if (routineData) {
+        setWeeklyRoutine(routineData.items);
+        setWeeklyGoalMinutes(routineData.weeklyGoalMinutes);
+        setMonthlyGoalMinutes(routineData.monthlyGoalMinutes);
+        setReviewIntervalsDays(routineData.reviewIntervalsDays);
+      }
+      if (progressData) {
+        setWeeklyStudiedSeconds(progressData.lastSevenDays.effectiveSeconds);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [todayIsoDate, tasksToRender.length]);
+
+  const planSubjects = plan?.subjects ?? [];
+  const pendingRoutineItems = getPendingRoutineItemsForDate(weeklyRoutine, todayIsoDate, tasksToRender);
+
+  const handleAddRoutineItems = (newItems: WeeklyRoutineItem[]) => {
+    setWeeklyRoutine((prev) => {
+      const next = [...prev, ...newItems];
+      void saveStudyRoutine({ items: next }).catch(() => undefined);
+      return next;
+    });
+  };
+
+  const handleRemoveRoutineItem = (id: string) => {
+    setWeeklyRoutine((prev) => {
+      const next = prev.filter((item) => item.id !== id);
+      void saveStudyRoutine({ items: next }).catch(() => undefined);
+      return next;
+    });
+  };
+
+  const handleSaveGoalsAndReviews = (next: {
+    weeklyGoalMinutes: number;
+    monthlyGoalMinutes: number;
+    reviewIntervalsDays: number[];
+  }) => {
+    setWeeklyGoalMinutes(next.weeklyGoalMinutes);
+    setMonthlyGoalMinutes(next.monthlyGoalMinutes);
+    setReviewIntervalsDays(next.reviewIntervalsDays);
+    void saveStudyRoutine(next).catch(() => undefined);
+  };
+
+  const startInstantStudy = async (params: {
+    title: string;
+    subjectId: string | null;
+    plannedMinutes: number;
+  }) => {
+    if (isQuickStarting || activeSession) return;
+    setIsQuickStarting(true);
+    setActionError(null);
+    setActionMessage(null);
+    try {
+      let prepId =
+        plan?.preparations.find((p) => p.isPrimary)?.id ??
+        plan?.preparations[0]?.id ??
+        null;
+      if (!prepId) {
+        const createdPrep = await createPreparation({
+          name: "Meu Plano de Estudos",
+          organization: null,
+          role: null,
+          board: null,
+          examDate: null,
+          makePrimary: true,
+        });
+        prepId = createdPrep.id;
+      }
+      const createdTask = await httpRequest<StudyTaskSummary>("/api/studies/tasks", {
+        method: "POST",
+        body: JSON.stringify({
+          preparationId: prepId,
+          subjectId: params.subjectId,
+          title: params.title,
+          scheduledFor: todayIsoDate,
+          plannedMinutes: Math.min(480, Math.max(5, Math.round(params.plannedMinutes))),
+        }),
+      });
+      await startStudySession({ taskId: createdTask.id });
+      setQuickTopic("");
+      onDataChanged();
+    } catch (operationError: unknown) {
+      setActionError(getDesktopErrorMessage(operationError));
+    } finally {
+      setIsQuickStarting(false);
+    }
+  };
   const activeTask =
     (activeSession ? dailyPlan?.activeTask : null) ??
     tasksToRender.find((task) => task.status === "pending" || task.status === "partial") ??
@@ -499,6 +630,8 @@ export function TodayView({
     setActionMessage(null);
     setPendingTaskId(activeSession.taskId);
     try {
+      const parsedPages = sessionPagesRead.trim() ? Math.max(0, Math.round(Number(sessionPagesRead))) : null;
+      const parsedVideos = sessionVideoLessons.trim() ? Math.max(0, Math.round(Number(sessionVideoLessons))) : null;
       const result = await finishStudySession({
         sessionId: activeSession.id,
         effectiveSeconds,
@@ -510,17 +643,25 @@ export function TodayView({
         summaryMarkdown: sessionSummaryMarkdown.trim() ? sessionSummaryMarkdown : null,
         difficulty: sessionDifficulty,
         nextSteps: sessionNextSteps.trim() ? sessionNextSteps : null,
-      });
+        ...(taskStatus === "completed" && !reviewOn && autoScheduleReviews ? { autoScheduleReviews: true } : {}),
+        ...(parsedPages !== null && Number.isFinite(parsedPages) ? { pagesRead: parsedPages } : {}),
+        ...(parsedVideos !== null && Number.isFinite(parsedVideos) ? { videoLessonsCount: parsedVideos } : {}),
+      } as Parameters<typeof finishStudySession>[0]);
+      const extResult = result as typeof result & { createdReviewsCount?: number };
       const finishMessage =
         result.xpGranted > 0
           ? `Sessão encerrada com sucesso! +${result.xpGranted} XP adicionados.`
           : "Sessão encerrada.";
       setActionMessage(
-        result.review
-          ? `${finishMessage} Revisão de ${result.review.subjectName} agendada para ${formatReviewDate(result.review.dueDate)}.`
-          : finishMessage,
+        extResult.createdReviewsCount && extResult.createdReviewsCount > 1
+          ? `${finishMessage} ${extResult.createdReviewsCount} revisões automáticas (${reviewIntervalsDays.join("d · ")}d) agendadas.`
+          : result.review
+            ? `${finishMessage} Revisão de ${result.review.subjectName} agendada para ${formatReviewDate(result.review.dueDate)}.`
+            : finishMessage,
       );
       setReviewOn("");
+      setSessionPagesRead("");
+      setSessionVideoLessons("");
       if (pomodoroLinkedToSession) {
         setPomodoroRunning(false);
         setPomodoroPhase("focus");
@@ -673,9 +814,16 @@ export function TodayView({
 
   const handlePomodoroSettingChange = (
     key: keyof PomodoroSettings,
-    value: number,
+    rawValue: number,
   ) => {
-    const nextSettings = { ...pomodoroSettings, [key]: value };
+    const maxByKey: Record<keyof PomodoroSettings, number> = {
+      focusMinutes: 360,
+      shortBreakMinutes: 120,
+      longBreakMinutes: 180,
+    };
+    const safeValue = Math.min(maxByKey[key], Math.max(1, Math.round(rawValue)));
+    if (!Number.isFinite(safeValue)) return;
+    const nextSettings = { ...pomodoroSettings, [key]: safeValue };
     setPomodoroSettings(nextSettings);
     if (!pomodoroRunning) {
       setPomodoroSecondsLeft(getPomodoroPhaseSeconds(pomodoroPhase, nextSettings));
@@ -837,10 +985,10 @@ export function TodayView({
                     aria-label={pomodoroMuted ? "Ativar som do alarme" : "Silenciar som do alarme"}
                     aria-pressed={pomodoroMuted}
                     onClick={() => setPomodoroMuted((m) => !m)}
-                    className="rounded-lg border border-white/15 bg-white/10 px-2 py-1 text-[11px] font-semibold text-white hover:bg-white/20 cursor-pointer"
+                    className="inline-flex items-center justify-center rounded-lg border border-white/15 bg-white/10 px-2 py-1 text-[11px] font-semibold text-white hover:bg-white/20 cursor-pointer"
                     title={pomodoroMuted ? "Ativar som" : "Silenciar som"}
                   >
-                    {pomodoroMuted ? "🔇" : "🔊"}
+                    {pomodoroMuted ? <FiVolumeX className="size-3.5" aria-hidden="true" /> : <FiVolume2 className="size-3.5" aria-hidden="true" />}
                   </button>
                 </div>
               </div>
@@ -869,7 +1017,40 @@ export function TodayView({
                   placeholder="Ponto de parada (ex.: Cap. 4, pág. 128)"
                   className="min-h-9 flex-1 min-w-52 rounded-xl border border-white/20 bg-white/10 px-3 text-xs text-white placeholder:text-slate-300/70 focus:border-blue-400 focus:outline-none"
                 />
+                <input
+                  type="number"
+                  min={0}
+                  max={5000}
+                  aria-label="Páginas lidas"
+                  value={sessionPagesRead}
+                  onChange={(event) => setSessionPagesRead(event.target.value)}
+                  placeholder="Páginas"
+                  className="min-h-9 w-24 rounded-xl border border-white/20 bg-white/10 px-2.5 text-xs text-white placeholder:text-slate-300/70 focus:border-blue-400 focus:outline-none tabular-nums"
+                />
+                <input
+                  type="number"
+                  min={0}
+                  max={200}
+                  aria-label="Videoaulas assistidas"
+                  value={sessionVideoLessons}
+                  onChange={(event) => setSessionVideoLessons(event.target.value)}
+                  placeholder="Aulas"
+                  className="min-h-9 w-20 rounded-xl border border-white/20 bg-white/10 px-2.5 text-xs text-white placeholder:text-slate-300/70 focus:border-blue-400 focus:outline-none tabular-nums"
+                />
               </div>
+              {activeTask?.subjectId && (
+                <label className="inline-flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={autoScheduleReviews}
+                    onChange={(event) => setAutoScheduleReviews(event.target.checked)}
+                    className="size-3.5 accent-blue-500"
+                  />
+                  <span>
+                    Agendar revisões automáticas ao concluir ({reviewIntervalsDays.join("d · ")}d)
+                  </span>
+                </label>
+              )}
             </div>
           )}
 
@@ -878,7 +1059,8 @@ export function TodayView({
             {activeSession?.status === "interrupted" ? null : activeSession?.status === "paused" ? (
               <>
                 <button className={buttonPrimaryClass} type="button" onClick={() => void handleResume()} disabled={isBusy}>
-                  ▶ Retomar Sessão
+                  <FiPlay className="size-3.5 shrink-0" aria-hidden="true" />
+                  <span>Retomar Sessão</span>
                 </button>
                 {confirmingFinish ? (
                   <div className="flex flex-wrap items-center gap-2 rounded-xl border border-emerald-400/40 bg-emerald-950/40 px-3 py-1.5">
@@ -892,14 +1074,16 @@ export function TodayView({
                   </div>
                 ) : (
                   <button className={buttonOutlineLightClass} type="button" onClick={() => setConfirmingFinish(true)} disabled={isBusy}>
-                    ✓ Concluir Sessão
+                    <FiCheck className="size-3.5 shrink-0" aria-hidden="true" />
+                    <span>Concluir Sessão</span>
                   </button>
                 )}
               </>
             ) : activeSession?.status === "active" ? (
               <>
                 <button className={buttonOutlineLightClass} type="button" onClick={handlePause} disabled={isBusy}>
-                  ⏸ Pausar
+                  <FiPause className="size-3.5 shrink-0" aria-hidden="true" />
+                  <span>Pausar</span>
                 </button>
                 {confirmingFinish ? (
                   <div className="flex flex-wrap items-center gap-2 rounded-xl border border-emerald-400/40 bg-emerald-950/40 px-3 py-1.5">
@@ -913,13 +1097,15 @@ export function TodayView({
                   </div>
                 ) : (
                   <button className={buttonPrimaryClass} type="button" onClick={() => setConfirmingFinish(true)} disabled={isBusy}>
-                    ✓ Concluir Sessão
+                    <FiCheck className="size-3.5 shrink-0" aria-hidden="true" />
+                    <span>Concluir Sessão</span>
                   </button>
                 )}
               </>
             ) : activeTask ? (
                 <button className={buttonPrimaryClass} type="button" onClick={() => handleStart(activeTask)} disabled={isBusy}>
-                  ▶ Começar estudo · {activeTask.plannedMinutes} min
+                  <FiPlay className="size-3.5 shrink-0" aria-hidden="true" />
+                  <span>Começar estudo · {activeTask.plannedMinutes} min</span>
                 </button>
               ) : cycleSuggestion ? (
                 <button className={buttonPrimaryClass} type="button" onClick={() => void handleAcceptCycleAction()} disabled={isBusy}>
@@ -1069,19 +1255,6 @@ export function TodayView({
         </div>
       </section>
 
-      {actionError && (
-        <div className="flex items-center justify-between gap-3 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs text-red-600" role="alert">
-          <span>{actionError}</span>
-          <button type="button" className="shrink-0 font-bold hover:underline" onClick={() => setActionError(null)} aria-label="Fechar aviso de erro">×</button>
-        </div>
-      )}
-      {actionMessage && (
-        <div className="flex items-center justify-between gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-xs font-medium text-emerald-700 dark:text-emerald-300" role="status">
-          <span>{actionMessage}</span>
-          <button type="button" className="shrink-0 font-bold hover:underline" onClick={() => setActionMessage(null)} aria-label="Fechar aviso">×</button>
-        </div>
-      )}
-
       {contextTask && (
         <section id="task-study-context" tabIndex={-1} className="grid gap-4 rounded-2xl border border-line bg-card p-5 shadow-xs" aria-labelledby="task-context-title">
           <div className="flex flex-wrap items-start justify-between gap-3">
@@ -1131,15 +1304,26 @@ export function TodayView({
       )}
 
       {/* 2. Main Dashboard Body - Tasks & Pomodoro above the fold */}
-      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1.2fr)_minmax(300px,.8fr)]">
+      <div className="grid items-stretch gap-6 lg:grid-cols-[minmax(0,1.2fr)_minmax(300px,.8fr)]">
         {/* Task List Container */}
-        <section className="rounded-2xl border border-line bg-card p-5 lg:p-6 shadow-xs">
-          <div className="flex items-center justify-between border-b border-line pb-4">
+        <section className="flex flex-col rounded-2xl border border-line bg-card p-5 lg:p-6 shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-4">
             <div>
               <Eyebrow>Seu plano do dia</Eyebrow>
-              <h3 className="mt-1 font-heading text-lg font-bold text-ink">Estudos de hoje</h3>
+              <h3 className="mt-1 font-heading text-lg font-bold text-ink">
+                Estudos de hoje · {WEEKDAY_FULL[todayWeekday]}
+              </h3>
             </div>
             <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => setIsRoutineOpen((open) => !open)}
+                className={`${buttonSecondaryClass} inline-flex items-center gap-1.5 px-3 py-1.5 text-xs`}
+                aria-expanded={isRoutineOpen}
+              >
+                <FiCalendar className="size-3.5" aria-hidden="true" />
+                <span>{isRoutineOpen ? "Fechar rotina" : "Rotina semanal"}</span>
+              </button>
               {tasksToRender.filter((task) => task.status === "pending" || task.status === "partial").length > 1 && !activeSession && (
                 <button
                   type="button"
@@ -1150,17 +1334,109 @@ export function TodayView({
                   Tenho menos tempo
                 </button>
               )}
-              {tasksToRender.length > 0 && (
-                <button
-                  type="button"
-                  onClick={openTaskPlanner}
-                  className={`${buttonSecondaryClass} px-3 py-1.5 text-xs`}
-                >
-                  + Adicionar estudo
-                </button>
-              )}
             </div>
           </div>
+
+          {isRoutineOpen && (
+            <WeeklyRoutinePanel
+              items={weeklyRoutine}
+              todayWeekday={todayWeekday}
+              subjects={planSubjects}
+              weeklyGoalMinutes={weeklyGoalMinutes}
+              monthlyGoalMinutes={monthlyGoalMinutes}
+              reviewIntervalsDays={reviewIntervalsDays}
+              onAddItems={handleAddRoutineItems}
+              onRemoveItem={handleRemoveRoutineItem}
+              onSaveGoalsAndReviews={handleSaveGoalsAndReviews}
+            />
+          )}
+
+          {weeklyStudiedSeconds !== null && weeklyGoalMinutes > 0 && (
+            <div className="mt-3 rounded-xl border border-line bg-paper/60 px-3.5 py-2.5">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="font-semibold text-ink">Meta semanal</span>
+                <span className="font-mono font-bold text-ink tabular-nums">
+                  {formatDuration(weeklyStudiedSeconds)} / {Math.round(weeklyGoalMinutes / 60)}h ({Math.min(100, Math.round((weeklyStudiedSeconds / (weeklyGoalMinutes * 60)) * 100))}%)
+                </span>
+              </div>
+              <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-paper-deep">
+                <div
+                  className="h-full rounded-full bg-blue-600 transition-all duration-300"
+                  style={{ width: `${Math.min(100, Math.round((weeklyStudiedSeconds / (weeklyGoalMinutes * 60)) * 100))}%` }}
+                />
+              </div>
+            </div>
+          )}
+
+          {!activeSession && (
+            <form
+              className="mt-4 flex flex-wrap items-center gap-2 rounded-xl border border-line bg-paper/70 p-2.5"
+              onSubmit={(event) => {
+                event.preventDefault();
+                const chosenSubject = planSubjects.find((s) => s.id === quickSubjectId) ?? null;
+                const title = quickTopic.trim() || (chosenSubject ? `Estudo de ${chosenSubject.name}` : "");
+                if (!title) {
+                  setActionError("Escolha uma disciplina ou digite o que você quer estudar agora.");
+                  return;
+                }
+                void startInstantStudy({
+                  title,
+                  subjectId: chosenSubject?.id ?? null,
+                  plannedMinutes: Number(quickMinutes) || 45,
+                });
+              }}
+            >
+              {planSubjects.length > 0 && (
+                <select
+                  aria-label="Disciplina para estudar agora"
+                  className={`${selectClass} min-h-9 min-w-40 flex-1 text-xs`}
+                  value={quickSubjectId}
+                  onChange={(event) => setQuickSubjectId(event.target.value)}
+                  disabled={isQuickStarting}
+                >
+                  <option value="">Escolher disciplina...</option>
+                  {planSubjects.map((subject) => (
+                    <option key={subject.id} value={subject.id}>
+                      {subject.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <input
+                type="text"
+                aria-label="Tema do estudo rápido"
+                className={`${inputClass} min-h-9 min-w-44 flex-1 text-xs`}
+                placeholder={planSubjects.length > 0 ? "Tema opcional (ex.: Crase)" : "O que você quer estudar agora?"}
+                value={quickTopic}
+                onChange={(event) => setQuickTopic(event.target.value)}
+                disabled={isQuickStarting}
+              />
+              <div className="relative w-22 shrink-0">
+                <input
+                  type="number"
+                  aria-label="Duração em minutos"
+                  min={5}
+                  max={480}
+                  step={5}
+                  className={`${inputClass} min-h-9 px-2.5 pr-8 text-xs tabular-nums`}
+                  value={quickMinutes}
+                  onChange={(event) => setQuickMinutes(event.target.value)}
+                  disabled={isQuickStarting}
+                />
+                <span className="pointer-events-none absolute inset-y-0 right-2 flex items-center text-[10px] text-muted">
+                  min
+                </span>
+              </div>
+              <button
+                type="submit"
+                className={`${buttonPrimaryClass} inline-flex min-h-9 items-center gap-1.5 px-3 text-xs`}
+                disabled={isQuickStarting}
+              >
+                <FiPlay className="size-3.5" aria-hidden="true" />
+                <span>{isQuickStarting ? "Iniciando..." : "Estudar agora"}</span>
+              </button>
+            </form>
+          )}
 
           {isAdjustmentOpen && (
             <section className="mt-4 grid gap-3 rounded-xl border border-blue-500/25 bg-blue-500/5 p-4" aria-labelledby="time-adjustment-title">
@@ -1238,7 +1514,7 @@ export function TodayView({
             </section>
           )}
 
-          <div className="mt-4 grid gap-3">
+          <div className="mt-4 flex flex-1 flex-col gap-3">
           {cycleSuggestion && activeTask && (
             <details className="rounded-xl border border-line bg-paper px-3 py-2">
               <summary className="cursor-pointer text-xs font-semibold text-muted">
@@ -1253,6 +1529,37 @@ export function TodayView({
               </div>
             </details>
             )}
+            {pendingRoutineItems.map((routineItem) => (
+              <div
+                key={routineItem.id}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-blue-500/30 bg-blue-500/5 px-4 py-3"
+              >
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="rounded-lg bg-blue-600/15 px-2 py-0.5 text-[10px] font-bold text-blue-600 dark:text-blue-400">
+                      Rotina de {WEEKDAY_FULL[todayWeekday]}
+                    </span>
+                    <span className="font-mono text-xs text-muted">{routineItem.plannedMinutes} min</span>
+                  </div>
+                  <p className="mt-1 truncate text-sm font-bold text-ink">{routineItem.subjectName}</p>
+                </div>
+                <button
+                  type="button"
+                  disabled={isQuickStarting || Boolean(activeSession)}
+                  onClick={() =>
+                    void startInstantStudy({
+                      title: `Estudo de ${routineItem.subjectName}`,
+                      subjectId: routineItem.subjectId,
+                      plannedMinutes: routineItem.plannedMinutes,
+                    })
+                  }
+                  className={`${buttonPrimaryClass} inline-flex min-h-8 items-center gap-1.5 px-3 py-1 text-xs`}
+                >
+                  <FiPlay className="size-3.5" aria-hidden="true" />
+                  <span>Começar</span>
+                </button>
+              </div>
+            ))}
             {tasksToRender.length > 0 ? (
               tasksToRender.map((task, index) => (
                 <TaskCard
@@ -1268,15 +1575,20 @@ export function TodayView({
                   onOpenContext={() => handleOpenContext(task)}
                 />
               ))
-            ) : (
-              <p className="py-4 text-center text-sm text-muted">Nenhum estudo agendado para hoje.</p>
-            )}
+            ) : pendingRoutineItems.length === 0 ? (
+              <div className="flex flex-1 flex-col items-center justify-center gap-2 py-6 text-center">
+                <p className="text-sm text-muted">Nenhum estudo agendado para {WEEKDAY_FULL[todayWeekday].toLowerCase()}.</p>
+                <p className="text-xs text-muted">
+                  Use a barra acima para <strong>Estudar agora</strong> ou clique em <strong>Rotina semanal</strong> para fixar matérias nos dias da semana.
+                </p>
+              </div>
+            ) : null}
           </div>
         </section>
 
         {/* Right Utility Cards */}
-        <div className="grid gap-4 content-start">
-          <section className="rounded-2xl border border-line bg-card p-5 shadow-xs" aria-labelledby="pomodoro-title">
+        <div className="grid gap-4">
+          <section className="flex flex-col justify-between rounded-2xl border border-line bg-card p-5 shadow-xs" aria-labelledby="pomodoro-title">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <Eyebrow>Ritmo de Foco</Eyebrow>
@@ -1319,60 +1631,57 @@ export function TodayView({
                 </span>
               </label>
             ) : (
-              <p className="mt-3 rounded-xl border border-line bg-paper px-3 py-2.5 text-xs text-muted">
-                Modo livre: o Pomodoro funciona sem iniciar uma sessão de estudo.
+              <p className="mt-2 text-center text-[11px] text-muted">
+                Modo livre · funciona mesmo sem iniciar uma sessão de estudo.
               </p>
             )}
 
-            <details className="mt-3 rounded-xl border border-line bg-paper px-3 py-2">
-            <summary className="cursor-pointer text-xs font-semibold text-muted">Ajustar tempos de foco e pausa</summary>
-            <div className="mt-3 grid gap-2 sm:grid-cols-3">
-              <label className={fieldClass}>
-                Foco
-                <select
-                  className={`${selectClass} min-h-9 px-2 text-xs`}
-                  value={pomodoroSettings.focusMinutes}
-                  onChange={(event) =>
-                    handlePomodoroSettingChange("focusMinutes", Number(event.target.value))
-                  }
-                  disabled={pomodoroRunning || isPomodoroTransitioning}
-                >
-                  <option value={15}>15 min</option>
-                  <option value={25}>25 min</option>
-                  <option value={50}>50 min</option>
-                </select>
-              </label>
-              <label className={fieldClass}>
-                Pausa curta
-                <select
-                  className={`${selectClass} min-h-9 px-2 text-xs`}
-                  value={pomodoroSettings.shortBreakMinutes}
-                  onChange={(event) =>
-                    handlePomodoroSettingChange("shortBreakMinutes", Number(event.target.value))
-                  }
-                  disabled={pomodoroRunning || isPomodoroTransitioning}
-                >
-                  <option value={5}>5 min</option>
-                  <option value={10}>10 min</option>
-                </select>
-              </label>
-              <label className={fieldClass}>
-                Pausa longa
-                <select
-                  className={`${selectClass} min-h-9 px-2 text-xs`}
-                  value={pomodoroSettings.longBreakMinutes}
-                  onChange={(event) =>
-                    handlePomodoroSettingChange("longBreakMinutes", Number(event.target.value))
-                  }
-                  disabled={pomodoroRunning || isPomodoroTransitioning}
-                >
-                  <option value={15}>15 min</option>
-                  <option value={20}>20 min</option>
-                  <option value={30}>30 min</option>
-                </select>
-              </label>
+            <div className="mt-3">
+              <button
+                type="button"
+                aria-expanded={isPomodoroSettingsOpen}
+                onClick={() => setIsPomodoroSettingsOpen((open) => !open)}
+                className={`${buttonSecondaryClass} flex w-full items-center justify-between gap-2 px-3 py-2 text-xs`}
+              >
+                <span className="inline-flex items-center gap-2 font-semibold text-ink">
+                  <FiSliders className="size-3.5 text-blue-500" aria-hidden="true" />
+                  <span>Ajustar tempos</span>
+                </span>
+                <span className="inline-flex items-center gap-2 font-mono text-[11px] text-muted">
+                  <span>{pomodoroSettings.focusMinutes}m · {pomodoroSettings.shortBreakMinutes}m · {pomodoroSettings.longBreakMinutes}m</span>
+                  <FiChevronDown
+                    className={`size-3.5 transition-transform duration-150 ${isPomodoroSettingsOpen ? "rotate-180" : ""}`}
+                    aria-hidden="true"
+                  />
+                </span>
+              </button>
+
+              {isPomodoroSettingsOpen && (
+                <div className="mt-2 grid gap-2 rounded-xl border border-line bg-paper p-3 sm:grid-cols-3">
+                  <PomodoroMinuteInput
+                    label="Foco"
+                    value={pomodoroSettings.focusMinutes}
+                    max={360}
+                    disabled={pomodoroRunning || isPomodoroTransitioning}
+                    onChange={(minutes) => handlePomodoroSettingChange("focusMinutes", minutes)}
+                  />
+                  <PomodoroMinuteInput
+                    label="Pausa curta"
+                    value={pomodoroSettings.shortBreakMinutes}
+                    max={120}
+                    disabled={pomodoroRunning || isPomodoroTransitioning}
+                    onChange={(minutes) => handlePomodoroSettingChange("shortBreakMinutes", minutes)}
+                  />
+                  <PomodoroMinuteInput
+                    label="Pausa longa"
+                    value={pomodoroSettings.longBreakMinutes}
+                    max={180}
+                    disabled={pomodoroRunning || isPomodoroTransitioning}
+                    onChange={(minutes) => handlePomodoroSettingChange("longBreakMinutes", minutes)}
+                  />
+                </div>
+              )}
             </div>
-            </details>
 
             <div className="mt-4 flex flex-wrap gap-2">
               {!pomodoroRunning ? (
@@ -1404,12 +1713,22 @@ export function TodayView({
               </button>
               <button
                 type="button"
-                className={`${buttonQuietClass} min-h-9 px-3 text-xs`}
+                className={`${buttonQuietClass} inline-flex min-h-9 items-center gap-1.5 px-3 text-xs`}
                 onClick={() => setPomodoroMuted((muted) => !muted)}
                 aria-pressed={pomodoroMuted}
                 title={pomodoroMuted ? "Ativar som ao fim do ciclo" : "Silenciar som ao fim do ciclo"}
               >
-                {pomodoroMuted ? "🔇 Sem som" : "🔊 Som ativo"}
+                {pomodoroMuted ? (
+                  <>
+                    <FiVolumeX className="size-3.5 shrink-0" aria-hidden="true" />
+                    <span>Sem som</span>
+                  </>
+                ) : (
+                  <>
+                    <FiVolume2 className="size-3.5 shrink-0" aria-hidden="true" />
+                    <span>Som ativo</span>
+                  </>
+                )}
               </button>
             </div>
 
@@ -1514,7 +1833,7 @@ function TaskCard({
                 : "bg-paper-deep text-muted border border-line"
             }`}
           >
-            {isCompleted ? "✓" : `${index + 1}`.padStart(2, "0")}
+            {isCompleted ? <FiCheck className="size-3.5" aria-hidden="true" /> : `${index + 1}`.padStart(2, "0")}
           </span>
 
           <div className="min-w-0">
@@ -1678,4 +1997,65 @@ function getElapsedSeconds(session: StudySessionSummary, now: number): number {
   const startTime = Date.parse(/([zZ]|[+-]\d{2}:\d{2})$/.test(normalized) ? normalized : `${normalized}Z`);
   if (Number.isNaN(startTime)) return session.effectiveSeconds;
   return session.effectiveSeconds + Math.max(0, Math.floor((now - startTime) / 1000));
+}
+
+function PomodoroMinuteInput({
+  label,
+  value,
+  max,
+  disabled,
+  onChange,
+}: {
+  label: string;
+  value: number;
+  max: number;
+  disabled: boolean;
+  onChange: (minutes: number) => void;
+}) {
+  const [draft, setDraft] = useState(String(value));
+
+  useEffect(() => {
+    setDraft(String(value));
+  }, [value]);
+
+  const commit = (raw: string) => {
+    const parsed = Number.parseInt(raw, 10);
+    if (!Number.isFinite(parsed) || parsed < 1) {
+      setDraft(String(value));
+      return;
+    }
+    const clamped = Math.min(max, Math.max(1, parsed));
+    setDraft(String(clamped));
+    onChange(clamped);
+  };
+
+  return (
+    <label className={fieldClass}>
+      {label}
+      <div className="relative">
+        <input
+          type="number"
+          inputMode="numeric"
+          min={1}
+          max={max}
+          step={1}
+          className={`${inputClass} min-h-9 px-2.5 pr-10 text-xs tabular-nums`}
+          value={draft}
+          disabled={disabled}
+          onChange={(event) => {
+            const raw = event.target.value;
+            setDraft(raw);
+            const parsed = Number.parseInt(raw, 10);
+            if (Number.isFinite(parsed) && parsed >= 1 && parsed <= max) {
+              onChange(parsed);
+            }
+          }}
+          onBlur={() => commit(draft)}
+        />
+        <span className="pointer-events-none absolute inset-y-0 right-2.5 flex items-center text-[11px] font-medium text-muted">
+          min
+        </span>
+      </div>
+    </label>
+  );
 }

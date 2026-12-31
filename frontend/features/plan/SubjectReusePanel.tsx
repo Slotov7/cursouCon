@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { toast } from "sonner";
 import {
   getDesktopErrorMessage,
   reuseSubjectInPreparation,
@@ -32,7 +33,9 @@ export function SubjectReusePanel({
   const [sourceSubjectId, setSourceSubjectId] = useState("");
   const [targetParentId, setTargetParentId] = useState("");
   const [isReusing, setIsReusing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const setError = (msg: string | null) => {
+    if (msg) toast.error(msg);
+  };
 
   const preparationNameById = useMemo(
     () => new Map(preparations.map((prep) => [prep.id, prep.name])),
@@ -85,12 +88,6 @@ export function SubjectReusePanel({
         </p>
       </summary>
       <div className="mt-4 grid gap-4 border-t border-line pt-4">
-
-      {error && (
-        <p className="rounded-xl border border-danger-line bg-danger-soft px-3 py-2 text-xs text-danger" role="alert">
-          {error}
-        </p>
-      )}
 
       <div className="grid gap-3 sm:grid-cols-2">
         <label className={fieldClass}>

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { toast } from "sonner";
 import {
   createStudyTask,
   getDailyPlan,
@@ -38,8 +39,12 @@ export function WeeklySchedulePanel({
     () => new Map(),
   );
   const [pendingKey, setPendingKey] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const setFeedback = (msg: string | null) => {
+    if (msg) toast.success(msg);
+  };
+  const setError = (msg: string | null) => {
+    if (msg) toast.error(msg);
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -122,17 +127,6 @@ export function WeeklySchedulePanel({
       <p className="rounded-xl border border-blue-500/20 bg-blue-500/5 px-3 py-2 text-[11px] leading-relaxed text-muted">
         Visão alternativa do mesmo ciclo ({projection.totalAllocatedMinutes} min distribuídos nos dias úteis). Cada bloco aparece uma única vez e não é contado duas vezes entre agenda e ciclo.
       </p>
-
-      {error && (
-        <p className="rounded-xl border border-danger-line bg-danger-soft px-3 py-2 text-xs text-danger" role="alert">
-          {error}
-        </p>
-      )}
-      {feedback && (
-        <p className="rounded-xl border border-success-line bg-success-soft px-3 py-2 text-xs text-forest-ink" role="status">
-          {feedback}
-        </p>
-      )}
 
       {cycleSlots.length === 0 ? (
         <p className="text-xs text-muted">

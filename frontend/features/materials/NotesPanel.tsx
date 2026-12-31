@@ -1,4 +1,5 @@
 import { useEffect, useId, useState } from "react";
+import { toast } from "sonner";
 import { deleteNote, getDesktopErrorMessage, getNotes, saveNote } from "../../shared/api";
 import type { MaterialSummary, NoteSummary, StudyPlan } from "../../shared/desktop/contracts";
 import {
@@ -41,8 +42,12 @@ export function NotesPanel({ plan, materials, refreshKey, onNotesChanged, contex
   const [isSaving, setIsSaving] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
+  const setError = (msg: string | null) => {
+    if (msg) toast.error(msg);
+  };
+  const setMessage = (msg: string | null) => {
+    if (msg) toast.success(msg);
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -198,9 +203,6 @@ export function NotesPanel({ plan, materials, refreshKey, onNotesChanged, contex
       <p className="mt-3 max-w-[64ch] text-xs leading-relaxed text-muted sm:text-sm">
         Guarde pontos importantes, dúvidas e lembretes. Vincule a nota a pelo menos um material ou assunto.
       </p>
-
-      {error ? <p className={`${feedbackClass} mt-5`} role="alert">{error}</p> : null}
-      {message ? <p className="mt-5 rounded-[10px] border border-success-line bg-success-soft px-3.5 py-3 text-sm leading-relaxed text-forest-ink" role="status">{message}</p> : null}
 
       <div className={`mt-5 grid gap-5 ${compact ? "" : "xl:grid-cols-[minmax(190px,.42fr)_minmax(0,1fr)]"}`}>
         <aside className={`border-b border-line pb-4 ${compact ? "max-h-44 overflow-y-auto" : "xl:border-b-0 xl:border-r xl:pb-0 xl:pr-6"}`} aria-label="Notas salvas">

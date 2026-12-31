@@ -47,4 +47,35 @@ describe("extractNoticeDraft (RF-017)", () => {
   it("returns empty array for empty input", () => {
     expect(extractNoticeDraft("   \n  ")).toEqual([]);
   });
+
+  it("isolates CONTEÚDO PROGRAMÁTICO from full Cebraspe/FGV PDF text and splits inline numbered topics", () => {
+    const draft = extractNoticeDraft(`
+      EDITAL Nº 1/2026
+      1. DISPOSIÇÕES PRELIMINARES
+      1.1 O concurso público será regido por este edital.
+      2. DAS INSCRIÇÕES
+      2.1 As inscrições serão realizadas somente pela internet.
+      Página 12 de 40
+      ANEXO II — CONTEÚDO PROGRAMÁTICO
+      CONHECIMENTOS BÁSICOS
+      LÍNGUA PORTUGUESA
+      1 Compreensão e interpretação de textos de gêneros variados. 2 Reconhecimento de tipos e gêneros textuais. 3 Ortografia oficial.
+      DIREITO CONSTITUCIONAL:
+      1. Direitos e garantias fundamentais.
+      2. Organização do Estado.
+      ANEXO III — CRONOGRAMA PREVISTO
+      Publicação do edital 10/01/2026
+    `);
+
+    expect(draft.map((d) => d.name)).toEqual(["LÍNGUA PORTUGUESA", "DIREITO CONSTITUCIONAL"]);
+    expect(draft[0].topics.map((t) => t.name)).toEqual([
+      "Compreensão e interpretação de textos de gêneros variados",
+      "Reconhecimento de tipos e gêneros textuais",
+      "Ortografia oficial",
+    ]);
+    expect(draft[1].topics.map((t) => t.name)).toEqual([
+      "Direitos e garantias fundamentais",
+      "Organização do Estado",
+    ]);
+  });
 });
