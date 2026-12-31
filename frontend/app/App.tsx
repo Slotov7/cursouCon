@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type Reac
 import { FiAlertCircle, FiAlertTriangle, FiCheckCircle, FiChevronsLeft, FiChevronsRight, FiFileText, FiInfo, FiLogOut, FiMoon, FiRepeat, FiSun } from "react-icons/fi";
 import { Toaster } from "sonner";
 import { api, isWebRuntime, type AppPreferences, type AuthUser, type DailyPlan, type StudyPlan, type WorkspaceSummary } from "../shared/api";
+import { getApiBaseUrl } from "../shared/api/runtime";
 import { WebAuthView } from "../features/auth/WebAuthView";
 import { useThemePreference } from "../shared/ui/theme";
 import { dateKeyForTimezone } from "../shared/date";
@@ -131,6 +132,21 @@ export function App() {
   const [appPreferences, setAppPreferences] = useState<AppPreferences>(DEFAULT_APP_PREFERENCES);
   const [preferencesLoaded, setPreferencesLoaded] = useState(false);
   const [preferencesError, setPreferencesError] = useState<string | null>(null);
+
+  // Keep-alive a cada 14 min para evitar hibernação da API no Render enquanto o app está aberto
+  useEffect(() => {
+    const KEEP_ALIVE_MS = 14 * 60 * 1000;
+    const pingHealth = () => {
+      if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+      const base = getApiBaseUrl().replace(/\/+$/, "");
+      const healthUrl = base.endsWith("/api") ? `${base}/health` : `${base}/api/health`;
+      void fetch(healthUrl, { method: "GET", cache: "no-store" }).catch(() => {
+        // Silencioso: falhas transitórias de rede não devem incomodar o usuário
+      });
+    };
+    const intervalId = window.setInterval(pingHealth, KEEP_ALIVE_MS);
+    return () => window.clearInterval(intervalId);
+  }, []);
   const themeSaveInFlight = useRef(false);
 
   useEffect(() => {

@@ -4,6 +4,7 @@ import { AuthModule } from "./auth/auth.module";
 import { DiscursivesModule } from "./discursives/discursives.module";
 import { FlashcardsModule } from "./flashcards/flashcards.module";
 import { HealthController } from "./health.controller";
+import { KeepAliveService } from "./keep-alive.service";
 import { MaterialsModule } from "./materials/materials.module";
 import { PrismaModule } from "./prisma/prisma.module";
 import { ProgressModule } from "./progress/progress.module";
@@ -29,5 +30,6 @@ import { WorkspacesModule } from "./workspaces/workspaces.module";
     ProgressModule,
   ],
   controllers: [HealthController],
+  providers: [KeepAliveService],
 })
 export class AppModule {}

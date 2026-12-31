@@ -13,7 +13,7 @@
     "prisma:validate": "prisma validate",
     "prisma:seed": "ts-node prisma/seed.ts",
     "typecheck": "tsc --noEmit",
-    "test": "node --test -r ts-node/register src/common/validation.spec.ts src/common/request-origin.spec.ts src/auth/auth.spec.ts src/flashcards/flashcards.controller.spec.ts src/questions/questions.controller.spec.ts src/progress/progress.controller.spec.ts src/studies/studies.controller.spec.ts src/simulations/simulations.controller.spec.ts"
+    "test": "node --test -r ts-node/register src/common/validation.spec.ts src/common/request-origin.spec.ts src/auth/auth.spec.ts src/keep-alive.service.spec.ts src/flashcards/flashcards.controller.spec.ts src/questions/questions.controller.spec.ts src/progress/progress.controller.spec.ts src/studies/studies.controller.spec.ts src/simulations/simulations.controller.spec.ts"
   },
   "dependencies": {
     "@nestjs/common": "^11.0.0",
