@@ -25,8 +25,9 @@ npm run start:dev
 ```
 API disponível em `http://localhost:3001` (health check em `GET /api/health`).
 
-### 3. Configurar e iniciar o Frontend Web/PWA (raiz)
+### 3. Configurar e iniciar o Frontend Web/PWA (`frontend/`)
 ```bash
+cd frontend
 cp .env.example .env
 npm install
 npm run dev
@@ -35,7 +36,7 @@ Interface disponível em `http://localhost:1420`.
 
 ## Verificação e Testes
 
-- **Frontend (raiz):**
+- **Frontend** (execute os comandos dentro de `frontend/`):
   - `npm run typecheck`
   - `npm test`
   - `npm run build` (gera `dist/manifest.webmanifest` e `dist/sw.js`)
