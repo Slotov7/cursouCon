@@ -1,8 +1,16 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
+import { FiCode, FiCopy, FiDownload, FiPlus, FiUpload, FiX } from "react-icons/fi";
+import { toast } from "sonner";
 import { createFlashcard, deleteFlashcard, getDesktopErrorMessage, getFlashcards, reviewFlashcard, updateFlashcard } from "../../shared/api";
 import type { FlashcardSummary, StudyPlan } from "../../shared/desktop/contracts";
 import { dateKeyForTimezone } from "../../shared/date";
 import { buttonPrimaryClass, buttonQuietClass, buttonSecondaryClass, Eyebrow, fieldClass, inputClass, selectClass, textareaClass } from "../../shared/ui/primitives";
+import {
+  buildFlashcardsAiPrompt,
+  EXAMPLE_FLASHCARDS_JSON,
+  parseFlashcardsJson,
+  type FlashcardJsonParseResult,
+} from "./flashcardJsonImport";
 
 type Rating = "again" | "hard" | "good" | "easy";
 const LEGACY_KEY = "cursoucon.flashcards.v1";
@@ -27,11 +35,15 @@ export function FlashcardsView({ plan, timezone }: { plan: StudyPlan | null; tim
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
   const [front, setFront] = useState("");
   const [back, setBack] = useState("");
   const [subjectId, setSubjectId] = useState("");
   const [isCreateFormOpen, setIsCreateFormOpen] = useState(false);
+  const [isImportFormOpen, setIsImportFormOpen] = useState(false);
+  const [importJsonText, setImportJsonText] = useState("");
+  const [importFallbackSubjectId, setImportFallbackSubjectId] = useState("");
+  const [importProgress, setImportProgress] = useState<{ current: number; total: number } | null>(null);
+  const importFileInputRef = useRef<HTMLInputElement | null>(null);
   const [viewMode, setViewMode] = useState<"review" | "all">("review");
   const [cardSearch, setCardSearch] = useState("");
   const [editingCardId, setEditingCardId] = useState<string | null>(null);
@@ -74,7 +86,7 @@ export function FlashcardsView({ plan, timezone }: { plan: StudyPlan | null; tim
     : null;
 
   useEffect(() => {
-    if (!due || busy || isCreateFormOpen || viewMode !== "review" || editingCardId !== null) return;
+    if (!due || busy || isCreateFormOpen || isImportFormOpen || viewMode !== "review" || editingCardId !== null) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.ctrlKey || event.metaKey || event.altKey) return;
       const target = event.target as HTMLElement | null;
@@ -108,11 +120,102 @@ export function FlashcardsView({ plan, timezone }: { plan: StudyPlan | null; tim
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [busy, due, editingCardId, isCreateFormOpen, showBack, today, viewMode]);
+  }, [busy, due, editingCardId, isCreateFormOpen, isImportFormOpen, showBack, today, viewMode]);
+
+  const subjectByNormalizedName = useMemo(() => {
+    const map = new Map<string, { id: string; name: string }>();
+    for (const subject of plan?.subjects ?? []) {
+      const key = subject.name.trim().toLocaleLowerCase("pt-BR");
+      if (!map.has(key)) map.set(key, { id: subject.id, name: subject.name });
+    }
+    return map;
+  }, [plan?.subjects]);
+
+  const importPreview = useMemo<{ data: FlashcardJsonParseResult | null; error: string | null }>(() => {
+    if (!importJsonText.trim()) return { data: null, error: null };
+    try {
+      return { data: parseFlashcardsJson(importJsonText), error: null };
+    } catch (failure: unknown) {
+      return { data: null, error: getDesktopErrorMessage(failure) };
+    }
+  }, [importJsonText]);
+
+  const resolveImportSubject = (subjectName: string | null): { id: string | null; label: string } => {
+    if (subjectName) {
+      const matched = subjectByNormalizedName.get(subjectName.trim().toLocaleLowerCase("pt-BR"));
+      if (matched) return { id: matched.id, label: matched.name };
+    }
+    if (importFallbackSubjectId) {
+      const fallback = plan?.subjects.find((item) => item.id === importFallbackSubjectId);
+      if (fallback) return { id: fallback.id, label: fallback.name };
+    }
+    return { id: null, label: "Sem assunto" };
+  };
+
+  const handleCopyImportPrompt = async () => {
+    const rootSubjects = (plan?.subjects ?? []).filter((s) => !s.parentId).map((s) => s.name);
+    const allNames = rootSubjects.length > 0 ? rootSubjects : (plan?.subjects ?? []).map((s) => s.name);
+    try {
+      await navigator.clipboard.writeText(buildFlashcardsAiPrompt(allNames));
+      toast.success("Prompt copiado. Cole na sua IA junto com seu resumo, PDF ou lei seca.");
+    } catch {
+      toast.error("Não foi possível copiar automaticamente.");
+    }
+  };
+
+  const handleImportFileUpload = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    try {
+      const text = await file.text();
+      setImportJsonText(text);
+      toast.info(`Arquivo "${file.name}" carregado para prévia.`);
+    } catch (failure: unknown) {
+      toast.error(getDesktopErrorMessage(failure));
+    }
+  };
+
+  const handleImportBatch = async () => {
+    if (!importPreview.data || busy) return;
+    const total = importPreview.data.cards.length;
+    setBusy(true);
+    setError(null);
+    setImportProgress({ current: 0, total });
+    let created = 0;
+    try {
+      for (const item of importPreview.data.cards) {
+        const resolved = resolveImportSubject(item.subjectName);
+        await createFlashcard({
+          front: item.front,
+          back: item.back,
+          subjectId: resolved.id,
+          today,
+        });
+        created += 1;
+        setImportProgress({ current: created, total });
+      }
+      setImportJsonText("");
+      setIsImportFormOpen(false);
+      toast.success(`${created} cartão(ões) importado(s) com sucesso.`);
+      await load();
+    } catch (failure: unknown) {
+      const detail = getDesktopErrorMessage(failure);
+      toast.error(
+        created > 0
+          ? `${created} cartão(ões) salvos antes do erro: ${detail}`
+          : detail,
+      );
+      if (created > 0) await load();
+    } finally {
+      setImportProgress(null);
+      setBusy(false);
+    }
+  };
 
   const create = async (keepOpen = false) => {
     if (!front.trim() || !back.trim() || busy) return;
-    setBusy(true); setError(null); setMessage(null);
+    setBusy(true); setError(null);
     try {
       await createFlashcard({ front: front.trim(), back: back.trim(), subjectId: subjectId || null, today });
       setFront(""); setBack("");
@@ -120,10 +223,16 @@ export function FlashcardsView({ plan, timezone }: { plan: StudyPlan | null; tim
         setSubjectId("");
         setIsCreateFormOpen(false);
       }
-      setMessage("Cartão salvo em Cartões de revisão. Ele aparecerá na fila de revisão quando estiver na hora.");
+      toast.success("Cartão salvo na fila de revisão.");
       await load();
-    } catch (failure: unknown) { setError(getDesktopErrorMessage(failure)); }
+    } catch (failure: unknown) { toast.error(getDesktopErrorMessage(failure)); }
     finally { setBusy(false); }
+  };
+
+  const formatShortBrDate = (isoDate: string): string => {
+    const match = isoDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!match) return isoDate;
+    return `${match[3]}/${match[2]}`;
   };
 
   const rate = async (rating: Rating) => {
@@ -137,18 +246,45 @@ export function FlashcardsView({ plan, timezone }: { plan: StudyPlan | null; tim
       operationId.current = { cardId: due.id, rating, id: crypto.randomUUID() };
     }
     try {
-      await reviewFlashcard({ id: due.id, rating, today, operationId: operationId.current.id });
+      const updated = await reviewFlashcard({ id: due.id, rating, today, operationId: operationId.current.id });
       operationId.current = null;
       setShowBack(false);
-      setMessage("Avaliação salva no histórico de Cartões de revisão.");
+
+      const ratingLabels: Record<Rating, string> = {
+        again: "Novamente",
+        hard: "Difícil",
+        good: "Bom",
+        easy: "Fácil",
+      };
+      const days = Math.max(0, updated.intervalDays);
+      const nextReviewDescription =
+        updated.dueDate <= today || days === 0
+          ? "Voltará ainda hoje na fila de revisão."
+          : days === 1
+            ? `Próxima revisão amanhã (${formatShortBrDate(updated.dueDate)}).`
+            : `Próxima revisão em ${days} dias (${formatShortBrDate(updated.dueDate)}).`;
+
+      if (rating === "again") {
+        toast.info(`Marcado como "${ratingLabels[rating]}"`, {
+          id: "flashcard-review",
+          description: nextReviewDescription,
+          duration: 2600,
+        });
+      } else {
+        toast.success(`Marcado como "${ratingLabels[rating]}"`, {
+          id: "flashcard-review",
+          description: nextReviewDescription,
+          duration: 2600,
+        });
+      }
       await load();
-    } catch (failure: unknown) { setError(getDesktopErrorMessage(failure)); }
+    } catch (failure: unknown) { toast.error(getDesktopErrorMessage(failure)); }
     finally { setBusy(false); }
   };
 
   const importLegacy = async () => {
     if (busy) return;
-    setBusy(true); setError(null); setMessage(null);
+    setBusy(true); setError(null);
     try {
       const pending = legacyCards();
       for (let i = 0; i < pending.length; i += 1) {
@@ -163,9 +299,9 @@ export function FlashcardsView({ plan, timezone }: { plan: StudyPlan | null; tim
         localStorage.setItem(LEGACY_KEY, JSON.stringify(pending.slice(i + 1)));
         setLegacyCount(pending.length - i - 1);
       }
-      setMessage("Cartões importados e salvos em Cartões de revisão.");
+      toast.success("Cartões antigos importados com sucesso.");
       await load();
-    } catch (failure: unknown) { setError(getDesktopErrorMessage(failure)); }
+    } catch (failure: unknown) { toast.error(getDesktopErrorMessage(failure)); }
     finally { setBusy(false); }
   };
 
@@ -176,7 +312,6 @@ export function FlashcardsView({ plan, timezone }: { plan: StudyPlan | null; tim
     setEditSubjectId(card.subjectId ?? "");
     setConfirmingDeleteId(null);
     setError(null);
-    setMessage(null);
   };
 
   const saveEditCard = async () => {
@@ -192,9 +327,9 @@ export function FlashcardsView({ plan, timezone }: { plan: StudyPlan | null; tim
       });
       setCards((current) => current.map((card) => (card.id === updated.id ? updated : card)));
       setEditingCardId(null);
-      setMessage("Cartão atualizado.");
+      toast.success("Cartão atualizado.");
     } catch (failure: unknown) {
-      setError(getDesktopErrorMessage(failure));
+      toast.error(getDesktopErrorMessage(failure));
     } finally {
       setBusy(false);
     }
@@ -214,9 +349,9 @@ export function FlashcardsView({ plan, timezone }: { plan: StudyPlan | null; tim
       if (due?.id === id) setShowBack(false);
       if (editingCardId === id) setEditingCardId(null);
       setConfirmingDeleteId(null);
-      setMessage("Cartão excluído.");
+      toast.success("Cartão excluído.");
     } catch (failure: unknown) {
-      setError(getDesktopErrorMessage(failure));
+      toast.error(getDesktopErrorMessage(failure));
     } finally {
       setBusy(false);
     }
@@ -236,8 +371,27 @@ export function FlashcardsView({ plan, timezone }: { plan: StudyPlan | null; tim
               : "Você está em dia. Nenhuma revisão pendente agora."}
       </p>
       <div className="mt-4 flex flex-wrap items-center gap-2">
-        <button type="button" className={buttonPrimaryClass} onClick={() => setIsCreateFormOpen((open) => !open)}>
-          {isCreateFormOpen ? "Cancelar criação" : "+ Criar cartão"}
+        <button
+          type="button"
+          className={`${buttonPrimaryClass} inline-flex items-center gap-1.5`}
+          onClick={() => {
+            setIsImportFormOpen(false);
+            setIsCreateFormOpen((open) => !open);
+          }}
+        >
+          <FiPlus className="size-4" aria-hidden="true" />
+          <span>{isCreateFormOpen ? "Cancelar criação" : "Criar cartão"}</span>
+        </button>
+        <button
+          type="button"
+          className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-white/20 cursor-pointer"
+          onClick={() => {
+            setIsCreateFormOpen(false);
+            setIsImportFormOpen((open) => !open);
+          }}
+        >
+          <FiCode className="size-4" aria-hidden="true" />
+          <span>{isImportFormOpen ? "Fechar importação" : "Importar JSON (IA)"}</span>
         </button>
         {cards.length > 0 && (
           <div className="inline-flex rounded-xl border border-white/15 bg-white/10 p-1 text-xs">
@@ -260,11 +414,147 @@ export function FlashcardsView({ plan, timezone }: { plan: StudyPlan | null; tim
       </div>
     </section>
     {error && <p className="rounded-xl border border-danger-line bg-danger-soft p-4 text-sm text-danger" role="alert">{error} <button type="button" onClick={() => void load()} className={buttonSecondaryClass}>Tentar novamente</button></p>}
-    {message && <p className="text-sm text-forest-ink" role="status">{message}</p>}
     {legacyCount > 0 && <section className="rounded-xl border border-line bg-card p-4 text-sm text-ink">
       <p>{legacyCount} cartão(ões) da versão anterior foram encontrados neste dispositivo. Eles não estavam associados a um espaço: confirme que este é o espaço correto antes de importar.</p>
       <button type="button" className={`${buttonSecondaryClass} mt-3`} onClick={() => void importLegacy()} disabled={busy}>Importar cartões antigos para este espaço</button>
     </section>}
+    {isImportFormOpen && (
+      <section className="grid gap-4 rounded-2xl border border-blue-500/30 bg-card p-5 shadow-xs" aria-labelledby="import-flashcards-json-title">
+        <div className="flex flex-wrap items-start justify-between gap-2 border-b border-line pb-3">
+          <div>
+            <Eyebrow>Importação em lote</Eyebrow>
+            <h3 id="import-flashcards-json-title" className="mt-1 font-heading text-lg font-bold text-ink">
+              Importar flashcards via JSON (IA)
+            </h3>
+            <p className="mt-1 text-xs text-muted">
+              Copie o prompt, envie seu resumo ou PDF na sua IA e cole o JSON gerado abaixo para criar dezenas de cartões de uma vez.
+            </p>
+          </div>
+          <button
+            type="button"
+            className={`${buttonQuietClass} inline-flex items-center gap-1 text-xs`}
+            onClick={() => setIsImportFormOpen(false)}
+          >
+            <FiX className="size-3.5" aria-hidden="true" />
+            <span>Fechar</span>
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-paper/70 px-3.5 py-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void handleCopyImportPrompt()}
+              className={`${buttonSecondaryClass} inline-flex min-h-8 items-center gap-1.5 px-3 py-1 text-xs`}
+            >
+              <FiCopy className="size-3.5" aria-hidden="true" />
+              <span>Copiar prompt para IA</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => importFileInputRef.current?.click()}
+              className={`${buttonQuietClass} inline-flex min-h-8 items-center gap-1.5 px-2.5 py-1 text-xs`}
+            >
+              <FiUpload className="size-3.5" aria-hidden="true" />
+              <span>Arquivo .json</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setImportJsonText(EXAMPLE_FLASHCARDS_JSON)}
+              className={`${buttonQuietClass} inline-flex min-h-8 items-center gap-1.5 px-2.5 py-1 text-xs`}
+            >
+              <FiCode className="size-3.5" aria-hidden="true" />
+              <span>Usar exemplo</span>
+            </button>
+            <input
+              ref={importFileInputRef}
+              type="file"
+              accept=".json,application/json,text/plain"
+              className="sr-only"
+              onChange={(event) => void handleImportFileUpload(event)}
+            />
+          </div>
+
+          <label className="flex items-center gap-2 text-xs font-semibold text-muted">
+            <span>Assunto padrão:</span>
+            <select
+              className={`${selectClass} min-h-8 py-1 text-xs`}
+              value={importFallbackSubjectId}
+              onChange={(event) => setImportFallbackSubjectId(event.target.value)}
+              disabled={busy}
+            >
+              <option value="">Sem assunto</option>
+              {plan?.subjects.map((subject) => (
+                <option key={subject.id} value={subject.id}>{subject.name}</option>
+              ))}
+            </select>
+          </label>
+        </div>
+
+        <label className={fieldClass}>
+          JSON dos flashcards
+          <textarea
+            className={`${textareaClass} min-h-40 font-mono text-xs`}
+            value={importJsonText}
+            onChange={(event) => setImportJsonText(event.target.value)}
+            placeholder='Cole aqui o JSON gerado pela IA (ex.: { "cards": [{ "front": "...", "back": "...", "subject": "..." }] })'
+            disabled={busy}
+          />
+        </label>
+
+        {importPreview.error && (
+          <p className="rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-600 dark:text-red-400" role="alert">
+            {importPreview.error}
+          </p>
+        )}
+
+        {importPreview.data && (
+          <div className="grid gap-3 rounded-xl border border-blue-500/25 bg-paper/80 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2.5">
+              <span className="text-xs font-bold text-ink">
+                Prévia: {importPreview.data.cards.length} cartão(ões) prontos
+                {importPreview.data.skippedCount > 0 ? ` · ${importPreview.data.skippedCount} ignorado(s)/duplicado(s)` : ""}
+              </span>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleImportBatch()}
+                className={`${buttonPrimaryClass} inline-flex min-h-9 items-center gap-1.5 px-4 py-1.5 text-xs`}
+              >
+                <FiDownload className="size-3.5" aria-hidden="true" />
+                <span>
+                  {importProgress
+                    ? `Importando ${importProgress.current}/${importProgress.total}...`
+                    : `Importar ${importPreview.data.cards.length} cartão(ões)`}
+                </span>
+              </button>
+            </div>
+            <div className="grid max-h-60 gap-2 overflow-y-auto pr-1 md:grid-cols-2">
+              {importPreview.data.cards.slice(0, 30).map((item, idx) => {
+                const resolved = resolveImportSubject(item.subjectName);
+                return (
+                  <div key={`${idx}-${item.front.slice(0, 24)}`} className="grid gap-1 rounded-lg border border-line bg-card p-3 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-muted">#{idx + 1}</span>
+                      <span className="truncate rounded-full border border-line bg-paper px-2 py-0.5 text-[10px] font-medium text-muted">
+                        {resolved.label}
+                      </span>
+                    </div>
+                    <p className="line-clamp-2 font-semibold text-ink">{item.front}</p>
+                    <p className="line-clamp-2 text-[11px] text-muted">{item.back}</p>
+                  </div>
+                );
+              })}
+            </div>
+            {importPreview.data.cards.length > 30 && (
+              <p className="text-[11px] text-muted">
+                Mostrando os primeiros 30 cartões na prévia (todos os {importPreview.data.cards.length} serão importados).
+              </p>
+            )}
+          </div>
+        )}
+      </section>
+    )}
     {isCreateFormOpen && <section className="grid gap-3 rounded-2xl border border-line bg-card p-5" aria-labelledby="new-flashcard-title">
       <h3 id="new-flashcard-title" className="font-heading text-lg font-bold text-ink">Criar cartão</h3>
       <p className="text-xs leading-relaxed text-muted">Escreva uma pergunta na frente e a resposta no verso.</p>

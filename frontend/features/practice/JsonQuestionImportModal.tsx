@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { toast } from "sonner";
 import {
   getDesktopErrorMessage,
   importQuestions,
@@ -57,8 +58,12 @@ export function JsonQuestionImportModal({
   const [preview, setPreview] = useState<QuestionImportPreview | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [copiedNotice, setCopiedNotice] = useState<string | null>(null);
+  const setError = (msg: string | null) => {
+    if (msg) toast.error(msg);
+  };
+  const setCopiedNotice = (msg: string | null) => {
+    if (msg) toast.success(msg);
+  };
   const [showExample, setShowExample] = useState(false);
 
   const subjectNames = (plan?.subjects ?? []).map((subject) => subject.name);
@@ -242,22 +247,10 @@ export function JsonQuestionImportModal({
         </div>
       </div>
 
-      {copiedNotice && (
-        <p role="status" className="mb-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs font-medium text-emerald-700 dark:text-emerald-300">
-          {copiedNotice}
-        </p>
-      )}
-
       {showExample && (
         <pre className="mb-4 max-h-56 overflow-auto rounded-xl border border-line bg-paper p-3 text-[11px] font-mono text-ink">
           {EXAMPLE_QUESTIONS_JSON}
         </pre>
-      )}
-
-      {error && (
-        <p role="alert" className="mb-4 rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-600 dark:text-red-400">
-          {error}
-        </p>
       )}
 
       {/* Input Area */}

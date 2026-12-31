@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { FiFileText } from "react-icons/fi";
+import { toast } from "sonner";
 import {
   answerSimulation,
   createPreparation,
@@ -30,6 +32,7 @@ import type {
 } from "../../shared/desktop/contracts";
 import { dateKeyForTimezone } from "../../shared/date";
 import { MarkdownContent } from "../../shared/ui/MarkdownContent";
+import { ExternalSimulationsPanel } from "./ExternalSimulationsPanel";
 import {
   buttonPrimaryClass,
   buttonQuietClass,
@@ -74,8 +77,14 @@ export function SimulationsView({ plan, refreshKey, timezone, onOpenQuestions, o
   const [isLoading, setIsLoading] = useState(true);
   const [hasQuestions, setHasQuestions] = useState<boolean | null>(null);
   const [isDetailLoading, setIsDetailLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
+  const [hasError, setHasError] = useState(false);
+  const setError = (msg: string | null) => {
+    setHasError(Boolean(msg));
+    if (msg) toast.error(msg);
+  };
+  const setMessage = (msg: string | null) => {
+    if (msg) toast.success(msg);
+  };
   const [retryVersion, setRetryVersion] = useState(0);
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
@@ -418,8 +427,7 @@ export function SimulationsView({ plan, refreshKey, timezone, onOpenQuestions, o
         </div>
       </section>
 
-      {error && <InlineNotice tone="error" message={error} onClose={() => setError(null)} />}
-      {message && <InlineNotice tone="success" message={message} onClose={() => setMessage(null)} />}
+      {/* Toasts exibem feedback de sucesso/erro */}
 
       {isFormOpen && (
         <section className="grid gap-4 rounded-2xl border border-blue-500/30 bg-blue-500/5 p-5" aria-labelledby="new-simulation-title">
@@ -578,7 +586,7 @@ export function SimulationsView({ plan, refreshKey, timezone, onOpenQuestions, o
               );
             })}
           </div>
-          {!isLoading && error && (
+          {!isLoading && hasError && (
             <button type="button" className={`${buttonSecondaryClass} w-full`} onClick={() => setRetryVersion((version) => version + 1)}>Tentar novamente</button>
           )}
         </section>
@@ -609,6 +617,8 @@ export function SimulationsView({ plan, refreshKey, timezone, onOpenQuestions, o
           )}
         </section>}
       </div>
+
+      {detail?.simulation.status !== "in_progress" && <ExternalSimulationsPanel timezone={timezone} />}
     </div>
   );
 }
@@ -895,6 +905,25 @@ function QuestionPanel({
           {isSaving && <span className="text-xs font-semibold text-blue-600">Salvando resposta...</span>}
         </div>
       </div>
+      {question.supportTextMarkdown && (
+        <details
+          open
+          className="rounded-2xl border border-blue-500/25 bg-paper/75 px-4 py-3"
+        >
+          <summary className="flex cursor-pointer items-center justify-between gap-2 text-xs font-bold uppercase tracking-wide text-blue-600 dark:text-blue-400">
+            <span className="inline-flex items-center gap-1.5">
+              <FiFileText className="size-3.5" aria-hidden="true" />
+              <span>Texto de apoio</span>
+            </span>
+            <span className="text-[11px] font-medium normal-case tracking-normal text-muted">
+              Clique para recolher/expandir
+            </span>
+          </summary>
+          <div className="mt-3 max-h-72 overflow-y-auto border-t border-line/70 pt-3 pr-2 prose prose-sm max-w-none text-ink dark:prose-invert">
+            <MarkdownContent source={question.supportTextMarkdown} />
+          </div>
+        </details>
+      )}
       <div className="prose prose-sm max-w-none text-ink dark:prose-invert">
         <MarkdownContent source={question.statementMarkdown} />
       </div>
@@ -1093,22 +1122,7 @@ function Metric({ label, value }: { label: string; value: string }) {
   );
 }
 
-function InlineNotice({
-  tone,
-  message,
-  onClose,
-}: {
-  tone: "error" | "success";
-  message: string;
-  onClose: () => void;
-}) {
-  return (
-    <div className={`flex items-center justify-between gap-4 rounded-2xl border p-4 text-xs ${tone === "error" ? "border-red-500/30 bg-red-500/10 text-red-600" : "border-emerald-500/30 bg-emerald-500/10 text-emerald-600"}`} role={tone === "error" ? "alert" : "status"}>
-      <span>{message}</span>
-      <button type="button" onClick={onClose} className="font-bold hover:underline">Fechar</button>
-    </div>
-  );
-}
+
 
 function formatDateTime(value: string): string {
   const date = parseStoredTimestamp(value);

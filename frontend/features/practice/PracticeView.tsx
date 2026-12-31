@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { FiFileText, FiScissors } from "react-icons/fi";
+import { toast } from "sonner";
 import {
   answerQuestion,
   createFlashcard,
@@ -11,7 +13,9 @@ import {
   getNotebooks,
   getQuestionAttachmentSources,
   getQuestions,
+  getStudyRoutine,
   reviseQuestion,
+  saveStudyRoutine,
   setQuestionContestRelation,
   setNotebookEntry,
 } from "../../shared/api";
@@ -84,25 +88,30 @@ export function PracticeView({ plan, refreshKey, timezone = "system", openErrorN
   const [questions, setQuestions] = useState<QuestionSummary[]>([]);
   const [manualContests, setManualContests] = useState<ManualContestSummary[]>([]);
   const [selectedQuestionId, setSelectedQuestionId] = useState<string | null>(null);
+  const [pinnedQuestionId, setPinnedQuestionId] = useState<string | null>(null);
   const [subjectFilter, setSubjectFilter] = useState(initialSubjectId);
   const [typeFilter, setTypeFilter] = useState<"" | QuestionType>("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>(openErrorNotebook ? "flagged" : "all");
   const [errorNotebookQuestionIds, setErrorNotebookQuestionIds] = useState<Set<string>>(() => new Set());
-  const [autoAddErrors, setAutoAddErrors] = useState<boolean>(() => {
-    try {
-      return window.localStorage.getItem("cursoucon.practice.autoAddErrors") === "true";
-    } catch {
-      return false;
-    }
-  });
+  const [autoAddErrors, setAutoAddErrors] = useState<boolean>(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    void getStudyRoutine()
+      .then((routine) => {
+        if (!cancelled && typeof routine.uiSettings?.autoAddErrors === "boolean") {
+          setAutoAddErrors(routine.uiSettings.autoAddErrors);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const handleToggleAutoAddErrors = (enabled: boolean) => {
     setAutoAddErrors(enabled);
-    try {
-      window.localStorage.setItem("cursoucon.practice.autoAddErrors", String(enabled));
-    } catch {
-      // Ignore restricted storage.
-    }
+    void saveStudyRoutine({ uiSettings: { autoAddErrors: enabled } }).catch(() => undefined);
   };
 
   useEffect(() => {
@@ -144,8 +153,12 @@ export function PracticeView({ plan, refreshKey, timezone = "system", openErrorN
   const [isExporting, setIsExporting] = useState(false);
 
   const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
+  const setError = (msg: string | null) => {
+    if (msg) toast.error(msg);
+  };
+  const setMessage = (msg: string | null) => {
+    if (msg) toast.success(msg);
+  };
 
   const activeNotebook = notebooks.find((notebook) => notebook.id === activeNotebookId) ?? null;
   const activeNotebookName = activeNotebook?.name ?? "Caderno";
@@ -338,6 +351,7 @@ export function PracticeView({ plan, refreshKey, timezone = "system", openErrorN
     const requestedHistory: HistoryFilter = statusFilter === "unsolved" ? "unanswered"
       : statusFilter === "correct" ? "last_correct" : historyFilter || dynamicHistory;
     if (offset === 0) {
+      setPinnedQuestionId(null);
       setQuestions([]);
       setHasMoreQuestions(false);
     }
@@ -454,8 +468,11 @@ export function PracticeView({ plan, refreshKey, timezone = "system", openErrorN
   }, [refreshKey, activeNotebookId]);
 
   // Reavaliar apenas o histórico que pode mudar após responder sem recarregar a tela.
+  // Mantém a questão recém-respondida (pinnedQuestionId) visível até o usuário avançar,
+  // evitando pular para a próxima antes de mostrar se acertou ou errou.
   const filteredQuestions = useMemo(() => {
     return questions.filter((q) => {
+      if (q.id === pinnedQuestionId) return true;
       const dynamicFilter = activeNotebook?.kind === "dynamic" ? activeNotebook.filter : null;
       const currentHistory = statusFilter === "unsolved" ? "unanswered"
         : statusFilter === "correct" ? "last_correct"
@@ -471,7 +488,7 @@ export function PracticeView({ plan, refreshKey, timezone = "system", openErrorN
       if (currentHistory === "last_incorrect") return q.lastAttemptResult === "incorrect";
       return true;
     });
-  }, [questions, statusFilter, historyFilter, activeNotebook?.kind, activeNotebook?.filter?.attemptStatus]);
+  }, [questions, pinnedQuestionId, statusFilter, historyFilter, activeNotebook?.kind, activeNotebook?.filter?.attemptStatus]);
 
   const selectedQuestionIndex = filteredQuestions.findIndex((q) => q.id === selectedQuestionId);
   const hasActiveQuestionFilters = Boolean(subjectFilter || typeFilter || boardFilter || yearFilter ||
@@ -486,6 +503,7 @@ export function PracticeView({ plan, refreshKey, timezone = "system", openErrorN
 
   const handlePreviousQuestion = () => {
     if (hasPrevious) {
+      setPinnedQuestionId(null);
       setSelectedQuestionId(filteredQuestions[currentIndex - 1].id);
       setMessage(null);
     }
@@ -493,12 +511,15 @@ export function PracticeView({ plan, refreshKey, timezone = "system", openErrorN
 
   const handleNextQuestion = () => {
     if (hasNext) {
-      setSelectedQuestionId(filteredQuestions[currentIndex + 1].id);
+      const nextId = filteredQuestions[currentIndex + 1].id;
+      setPinnedQuestionId(null);
+      setSelectedQuestionId(nextId);
       setMessage(null);
     }
   };
 
   const handleQuestionCreated = (newQ: QuestionSummary) => {
+    setPinnedQuestionId(null);
     setSelectedQuestionId(newQ.id);
     setIsEditorOpen(false);
     setMessage("Questão salva em Questões e selecionada para responder.");
@@ -506,23 +527,51 @@ export function PracticeView({ plan, refreshKey, timezone = "system", openErrorN
   };
 
   const handleAnswerNext = () => {
-    const nextQuestion = filteredQuestions.find((question) => (question.attemptsCount ?? 0) === 0);
+    const nextQuestion = filteredQuestions.find(
+      (question) => question.id !== selectedQuestionId && (question.attemptsCount ?? 0) === 0,
+    );
     if (!nextQuestion) return;
+    setPinnedQuestionId(null);
     setSelectedQuestionId(nextQuestion.id);
     setMessage(null);
     requestAnimationFrame(() => document.getElementById("question-answer-panel")?.scrollIntoView({ behavior: "smooth", block: "start" }));
   };
 
   const handleQuestionAnswered = (res: AnswerQuestionResult) => {
+    setPinnedQuestionId(res.question.id);
     setQuestions((prev) =>
       prev.map((q) => (q.id === res.question.id ? res.question : q))
     );
     setResultsDirty(true);
-    setMessage(
-      res.xpGranted > 0
-        ? `Tentativa registrada com sucesso! +${res.xpGranted} XP adicionados.`
-        : "Tentativa registrada no histórico de respostas."
-    );
+    if (res.attempt.result === "correct") {
+      toast.success("Resposta correta!", {
+        id: "question-answer-feedback",
+        description: res.xpGranted > 0 ? `+${res.xpGranted} XP adicionados.` : "Registrada no histórico.",
+        duration: 2800,
+      });
+    } else if (res.attempt.result === "incorrect") {
+      toast.error("Resposta incorreta", {
+        id: "question-answer-feedback",
+        description: res.attempt.answerKeyAtAttempt
+          ? `Gabarito oficial: ${formatAnswerKey(res.attempt.answerKeyAtAttempt)}.`
+          : "Confira o comentário abaixo.",
+        duration: 3200,
+      });
+    } else if (res.attempt.result === "blank") {
+      toast.info("Questão deixada em branco", {
+        id: "question-answer-feedback",
+        description: res.attempt.answerKeyAtAttempt
+          ? `Gabarito oficial: ${formatAnswerKey(res.attempt.answerKeyAtAttempt)}.`
+          : "Registrada no histórico.",
+        duration: 2800,
+      });
+    } else {
+      toast.info("Resposta registrada", {
+        id: "question-answer-feedback",
+        description: "Gabarito ainda pendente para esta questão.",
+        duration: 2800,
+      });
+    }
   };
 
   const handleQuestionRevised = (res: ReviseQuestionResult) => {
@@ -662,32 +711,6 @@ export function PracticeView({ plan, refreshKey, timezone = "system", openErrorN
       </section>
 
       {isPdfImportOpen && <PdfQuestionImport plan={plan} onClose={() => setIsPdfImportOpen(false)} onSaved={() => loadQuestions(0)} />}
-
-      {error && (
-        <div className="flex items-center justify-between gap-4 rounded-2xl border border-red-500/30 bg-red-500/10 p-4 text-xs text-red-600">
-          <span>{error}</span>
-          <button
-            type="button"
-            onClick={() => setError(null)}
-            className="text-xs font-bold hover:underline"
-          >
-            Fechar
-          </button>
-        </div>
-      )}
-
-      {message && (
-        <div className="flex items-center justify-between gap-4 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-4 text-xs font-medium text-emerald-600">
-          <span>{message}</span>
-          <button
-            type="button"
-            onClick={() => setMessage(null)}
-            className="text-xs font-bold hover:underline"
-          >
-            ✕
-          </button>
-        </div>
-      )}
 
       {/* Import JSON Modal */}
       {isImportModalOpen && (
@@ -1019,6 +1042,7 @@ export function PracticeView({ plan, refreshKey, timezone = "system", openErrorN
                     key={q.id}
                     type="button"
                     onClick={() => {
+                      setPinnedQuestionId(null);
                       setSelectedQuestionId(q.id);
                       setMessage(null);
                     }}
@@ -1566,6 +1590,31 @@ function QuestionRunner({
         )}
       </div>
 
+      {/* Support Text (Texto de apoio / Interpretação) */}
+      {question.supportTextMarkdown && (
+        <details
+          open
+          className="rounded-2xl border border-blue-500/25 bg-paper/75 px-4 py-3 shadow-xs"
+        >
+          <summary className="flex cursor-pointer items-center justify-between gap-2 text-xs font-bold uppercase tracking-wide text-blue-600 dark:text-blue-400">
+            <span className="inline-flex items-center gap-1.5">
+              <FiFileText className="size-3.5" aria-hidden="true" />
+              <span>Texto de apoio</span>
+            </span>
+            <span className="text-[11px] font-medium normal-case tracking-normal text-muted">
+              Clique para recolher/expandir
+            </span>
+          </summary>
+          <div className="mt-3 max-h-72 overflow-y-auto border-t border-line/70 pt-3 pr-2">
+            <MarkdownContent
+              source={question.supportTextMarkdown}
+              attachmentSources={attachmentSources}
+              className="question-body font-reading text-sm leading-relaxed text-ink/95"
+            />
+          </div>
+        </details>
+      )}
+
       {/* Statement */}
       <MarkdownContent
         source={question.statementMarkdown}
@@ -1657,13 +1706,13 @@ function QuestionRunner({
                   aria-pressed={isEliminated}
                   aria-label={`${isEliminated ? "Restaurar" : "Descartar"} alternativa ${displayKey}`}
                   title={`${isEliminated ? "Restaurar" : "Riscar / descartar"} alternativa ${displayKey} (Shift + ${displayKey})`}
-                  className={`shrink-0 rounded-xl border px-2.5 text-xs font-semibold transition cursor-pointer ${
+                  className={`inline-flex shrink-0 items-center justify-center rounded-xl border px-2.5 text-xs font-semibold transition cursor-pointer ${
                     isEliminated
                       ? "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300"
                       : "border-line bg-paper/60 text-muted hover:border-muted hover:text-ink"
                   }`}
                 >
-                  ✂
+                  <FiScissors className="size-3.5" aria-hidden="true" />
                 </button>
               )}
             </div>
@@ -1749,7 +1798,7 @@ function QuestionRunner({
               {isSubmitting ? "Gravando resposta..." : "Responder Questão"}
             </button>
             <p className="w-full text-[11px] text-muted">
-              Atalhos: {question.questionType === "true_false" ? "C/E" : "A–E"} marcar · Shift+letra riscar (✂) · Enter responder · ←/→ navegar
+              Atalhos: {question.questionType === "true_false" ? "C/E" : "A–E"} marcar · Shift+letra riscar · Enter responder · ←/→ navegar
             </p>
           </div>
         ) : (
@@ -2099,6 +2148,7 @@ function QuestionEditor({
   onCancel: () => void;
   onSaved: (q: QuestionSummary) => void;
 }) {
+  const [supportText, setSupportText] = useState("");
   const [statement, setStatement] = useState("");
   const [questionType, setQuestionType] = useState<QuestionType>("multiple_choice");
   const [subjectId, setSubjectId] = useState("");
@@ -2161,6 +2211,7 @@ function QuestionEditor({
 
     const request: CreateQuestionRequest = {
       questionType,
+      supportTextMarkdown: supportText.trim() || null,
       statementMarkdown: statement.trim(),
       options,
       answerKey: answerKey || null,
@@ -2319,6 +2370,22 @@ function QuestionEditor({
             />
           </label>
           </div>
+        </details>
+
+        <details className="rounded-xl border border-line bg-paper p-3">
+          <summary className="cursor-pointer text-sm font-semibold text-ink">
+            Texto de apoio / interpretação <span className="font-normal text-muted">(opcional)</span>
+          </summary>
+          <label className={`${fieldClass} mt-3`}>
+            Texto-base associado à questão
+            <textarea
+              className={textareaClass}
+              rows={5}
+              value={supportText}
+              onChange={(e) => setSupportText(e.target.value)}
+              placeholder="Cole aqui o texto de interpretação ou texto-base que serve de apoio para responder à questão..."
+            />
+          </label>
         </details>
 
         <label className={fieldClass}>

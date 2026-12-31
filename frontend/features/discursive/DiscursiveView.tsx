@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { FiClock } from "react-icons/fi";
+import { toast } from "sonner";
 import {
   answerDiscursiveQuestion,
   createDiscursiveQuestion,
@@ -46,8 +48,14 @@ export function DiscursiveView({ plan, refreshKey }: DiscursiveViewProps) {
   const [isDeleting, setIsDeleting] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isAnswering, setIsAnswering] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
+  const [hasError, setHasError] = useState(false);
+  const setError = (msg: string | null) => {
+    setHasError(Boolean(msg));
+    if (msg) toast.error(msg);
+  };
+  const setMessage = (msg: string | null) => {
+    if (msg) toast.success(msg);
+  };
   const [formError, setFormError] = useState<string | null>(null);
   const [retryVersion, setRetryVersion] = useState(0);
   const [statement, setStatement] = useState("");
@@ -274,8 +282,7 @@ export function DiscursiveView({ plan, refreshKey }: DiscursiveViewProps) {
         </div>
       </section>
 
-      {error && <InlineNotice tone="error" message={error} onClose={() => setError(null)} />}
-      {message && <InlineNotice tone="success" message={message} onClose={() => setMessage(null)} />}
+      {/* Toasts exibem feedback de sucesso/erro */}
 
       {isFormOpen && (
         <section className="grid gap-4 rounded-2xl border border-amber-500/30 bg-amber-500/5 p-5" aria-labelledby="new-discursive-title">
@@ -319,7 +326,7 @@ export function DiscursiveView({ plan, refreshKey }: DiscursiveViewProps) {
           <div className="flex items-center justify-between"><div><Eyebrow>Banco de discursivas</Eyebrow><h3 id="discursive-list-title" className="mt-1 font-heading text-lg font-bold text-ink">Questões abertas</h3></div>{isLoading && <span className="text-[11px] text-muted">Carregando...</span>}</div>
           {!isLoading && questions.length === 0 && <div className="rounded-xl border border-dashed border-line bg-paper/60 p-5 text-center"><p className="text-sm font-semibold text-ink">Nenhuma questão discursiva ainda.</p><p className="mt-1 text-xs text-muted">Use + Adicionar questão acima para cadastrar a primeira.</p></div>}
           <div className="grid max-h-[620px] gap-2 overflow-y-auto pr-1">{questions.map((question) => <button key={question.id} type="button" disabled={isAnswering} onClick={() => setSelectedQuestionId(question.id)} className={`grid gap-2 rounded-xl border p-3 text-left transition-colors ${question.id === selectedQuestionId ? "border-amber-500/50 bg-amber-500/10" : "border-line bg-paper/60 hover:border-muted/60 hover:bg-paper"}`}><span className="line-clamp-2 text-sm font-bold text-ink">{question.statementMarkdown.split("\n")[0]}</span><span className="flex justify-between gap-2 text-[11px] text-muted"><span>{question.subjectName ?? "Sem assunto"}</span><span>{question.attemptsCount} {question.attemptsCount === 1 ? "tentativa" : "tentativas"}</span></span></button>)}</div>
-          {!isLoading && error && <button type="button" className={`${buttonSecondaryClass} w-full`} onClick={() => setRetryVersion((version) => version + 1)}>Tentar novamente</button>}
+          {!isLoading && hasError && <button type="button" className={`${buttonSecondaryClass} w-full`} onClick={() => setRetryVersion((version) => version + 1)}>Tentar novamente</button>}
         </section>
 
         {questions.length > 0 && <section className="min-w-0 rounded-2xl border border-line bg-card p-5 shadow-xs lg:p-7">
@@ -409,8 +416,9 @@ function DiscursiveRunner({ question, isSaving, response, selfAssessment, onResp
           <h3 className="mt-2 font-heading text-xl font-bold text-ink">Enunciado</h3>
         </div>
         <div className="flex items-center gap-2">
-          <span className="rounded-full border border-line bg-paper px-3 py-1 font-mono text-xs font-semibold text-ink tabular-nums" title="Tempo na resposta atual">
-            ⏱ {formattedElapsed}
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-paper px-3 py-1 font-mono text-xs font-semibold text-ink tabular-nums" title="Tempo na resposta atual">
+            <FiClock className="size-3.5 shrink-0 text-muted" aria-hidden="true" />
+            <span>{formattedElapsed}</span>
           </span>
           <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-[11px] font-bold text-amber-700 dark:text-amber-300">
             {step === "write" ? "Etapa 1/2 · Escrever" : "Etapa 2/2 · Comparar e avaliar"}
@@ -512,6 +520,4 @@ function DiscursiveRunner({ question, isSaving, response, selfAssessment, onResp
   );
 }
 
-function InlineNotice({ tone, message, onClose }: { tone: "error" | "success"; message: string; onClose: () => void }) {
-  return <div className={`flex items-center justify-between gap-4 rounded-2xl border p-4 text-xs ${tone === "error" ? "border-red-500/30 bg-red-500/10 text-red-600" : "border-emerald-500/30 bg-emerald-500/10 text-emerald-600"}`} role={tone === "error" ? "alert" : "status"}><span>{message}</span><button type="button" onClick={onClose} className="font-bold hover:underline">Fechar</button></div>;
-}
+

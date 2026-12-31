@@ -4,21 +4,30 @@ export const EXAMPLE_QUESTIONS_JSON = JSON.stringify(
     orgao: "Tribunal de Contas",
     cargo: "Analista",
     ano: 2025,
+    textos: [
+      {
+        id: "T1",
+        titulo: "Texto I — Leitura e interpretação",
+        conteudo:
+          "A clareza na comunicação institucional não depende apenas do domínio gramatical, mas da capacidade de organizar ideias de modo objetivo para o leitor.",
+      },
+    ],
     questoes: [
       {
         numero: 1,
         tipo: "multipla_escolha",
         assunto: "Língua Portuguesa",
-        tema: "Crase",
-        enunciado: "Assinale a alternativa em que o emprego do sinal indicativo de crase está correto.",
+        tema: "Interpretação de Texto",
+        textoId: "T1",
+        enunciado: "De acordo com o Texto I, a clareza na comunicação institucional exige:",
         alternativas: {
-          A: "Entregou o relatório à diretoria.",
-          B: "Passou à estudar todos os dias.",
-          C: "Refiro-me à você.",
-          D: "Saiu à pé do trabalho.",
+          A: "Apenas domínio rigoroso das regras gramaticais.",
+          B: "Organização objetiva das ideias aliada ao domínio gramatical.",
+          C: "Uso exclusivo de linguagem técnica e rebuscada.",
+          D: "Redução de parágrafos independentemente do público leitor.",
         },
-        gabarito: "A",
-        comentario: "Usa-se crase antes de substantivo feminino determinado pelo artigo 'a'.",
+        gabarito: "B",
+        comentario: "O texto afirma que a clareza não depende apenas da gramática, mas também da organização objetiva das ideias.",
       },
       {
         numero: 2,
@@ -51,7 +60,8 @@ export function buildAiExtractionPrompt(subjectNames: string[]): string {
     '1. Toda questão DEVE incluir o campo "gabarito" preenchido ("A", "B", "C", "D" ou "E" para multipla_escolha; "Certo" ou "Errado" para certo_errado). Não omita o gabarito.',
     '2. Em "tipo", use "multipla_escolha" ou "certo_errado".',
     '3. Em "alternativas", inclua apenas as letras existentes (A-E) para "multipla_escolha". Para "certo_errado", omita "alternativas".',
-    '4. Preserve enunciados completos em Markdown (use crase para código e tabelas Markdown quando necessário) e adicione um "comentario" curto explicando o gabarito.',
+    '4. Para questões de interpretação de texto ou com texto-base compartilhado entre várias questões, coloque o texto completo no array "textos" (com "id", "titulo" e "conteudo") e referencie-o com "textoId" em cada questão ligada a ele — NÃO repita o texto longo dentro de "enunciado". Se o texto for exclusivo de uma única questão, você pode usar "textoApoio" diretamente na questão.',
+    '5. Preserve enunciados completos em Markdown (use crase para código e tabelas Markdown quando necessário) e adicione um "comentario" curto explicando o gabarito.',
     "",
     "Modelo esperado:",
     "```json",
