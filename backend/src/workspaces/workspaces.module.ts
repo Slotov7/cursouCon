@@ -1,5 +1,6 @@
 import { BadRequestException, Body, Controller, Get, Module, NotFoundException, Param, Patch, Post, Put, UseGuards } from "@nestjs/common";
-import { IsArray, IsBoolean, IsIn, IsNotEmpty, IsOptional, IsString } from "class-validator";
+import { Prisma } from "@prisma/client";
+import { IsArray, IsBoolean, IsIn, IsInt, IsNotEmpty, IsOptional, IsString, Max, Min } from "class-validator";
 import { CurrentUser, type AuthJwtUser } from "../auth/current-user.decorator";
 import { JwtAuthGuard } from "../auth/jwt-auth.guard";
 import { assertNonEmptyTrimmed, assertSafeHttpUrl, assertValidIsoDate } from "../common/validation";
@@ -31,6 +32,58 @@ class SavePreferencesDto {
 
   @IsBoolean()
   gamificationVisible!: boolean;
+
+  @IsOptional()
+  @IsInt()
+  @Min(60)
+  @Max(10080)
+  weeklyGoalMinutes?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(120)
+  @Max(44640)
+  monthlyGoalMinutes?: number;
+
+  @IsOptional()
+  @IsArray()
+  @IsInt({ each: true })
+  reviewIntervalsDays?: number[];
+
+  @IsOptional()
+  uiSettings?: Record<string, unknown>;
+}
+
+class SaveStudyRoutineDto {
+  @IsOptional()
+  @IsArray()
+  items?: Array<{
+    id: string;
+    weekday: number;
+    subjectId?: string | null;
+    subjectName: string;
+    plannedMinutes: number;
+  }>;
+
+  @IsOptional()
+  @IsInt()
+  @Min(60)
+  @Max(10080)
+  weeklyGoalMinutes?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(120)
+  @Max(44640)
+  monthlyGoalMinutes?: number;
+
+  @IsOptional()
+  @IsArray()
+  @IsInt({ each: true })
+  reviewIntervalsDays?: number[];
+
+  @IsOptional()
+  uiSettings?: Record<string, unknown>;
 }
 
 const VALID_IT_SPECIALTIES = [
@@ -228,6 +281,12 @@ export class WorkspacesController {
       highContrast: pref?.highContrast ?? false,
       timezone: pref?.timezone ?? "system",
       gamificationVisible: pref?.gamificationVisible ?? false,
+      weeklyGoalMinutes: pref?.weeklyGoalMinutes ?? 1200,
+      monthlyGoalMinutes: pref?.monthlyGoalMinutes ?? 4800,
+      reviewIntervalsDays:
+        pref?.reviewIntervalsDays && pref.reviewIntervalsDays.length > 0
+          ? pref.reviewIntervalsDays
+          : [1, 7, 30],
     };
   }
 
@@ -237,6 +296,9 @@ export class WorkspacesController {
     if (!VALID_TIMEZONES.includes(timezone as (typeof VALID_TIMEZONES)[number])) {
       throw new BadRequestException("O fuso horário informado é inválido.");
     }
+    const sanitizedIntervals = dto.reviewIntervalsDays
+      ? [...new Set(dto.reviewIntervalsDays.filter((d) => Number.isInteger(d) && d >= 1 && d <= 365))].sort((a, b) => a - b)
+      : undefined;
     const saved = await this.prisma.userPreference.upsert({
       where: { userId: user.userId },
       update: {
@@ -245,6 +307,11 @@ export class WorkspacesController {
         highContrast: dto.highContrast,
         timezone,
         gamificationVisible: dto.gamificationVisible,
+        ...(dto.weeklyGoalMinutes !== undefined ? { weeklyGoalMinutes: dto.weeklyGoalMinutes } : {}),
+        ...(dto.monthlyGoalMinutes !== undefined ? { monthlyGoalMinutes: dto.monthlyGoalMinutes } : {}),
+        ...(sanitizedIntervals && sanitizedIntervals.length > 0
+          ? { reviewIntervalsDays: sanitizedIntervals }
+          : {}),
       },
       create: {
         userId: user.userId,
@@ -253,6 +320,10 @@ export class WorkspacesController {
         highContrast: dto.highContrast,
         timezone,
         gamificationVisible: dto.gamificationVisible,
+        weeklyGoalMinutes: dto.weeklyGoalMinutes ?? 1200,
+        monthlyGoalMinutes: dto.monthlyGoalMinutes ?? 4800,
+        reviewIntervalsDays:
+          sanitizedIntervals && sanitizedIntervals.length > 0 ? sanitizedIntervals : [1, 7, 30],
       },
     });
     return {
@@ -261,6 +332,119 @@ export class WorkspacesController {
       highContrast: saved.highContrast,
       timezone: saved.timezone,
       gamificationVisible: saved.gamificationVisible,
+      weeklyGoalMinutes: saved.weeklyGoalMinutes,
+      monthlyGoalMinutes: saved.monthlyGoalMinutes,
+      reviewIntervalsDays: saved.reviewIntervalsDays,
+    };
+  }
+
+  @Get("study-routine")
+  async getStudyRoutine(@CurrentUser() user: AuthJwtUser) {
+    const pref = await this.prisma.userPreference.findUnique({
+      where: { userId: user.userId },
+      select: {
+        weeklyRoutineJson: true,
+        weeklyGoalMinutes: true,
+        monthlyGoalMinutes: true,
+        reviewIntervalsDays: true,
+        uiSettingsJson: true,
+      },
+    });
+    return {
+      items: Array.isArray(pref?.weeklyRoutineJson) ? pref.weeklyRoutineJson : [],
+      weeklyGoalMinutes: pref?.weeklyGoalMinutes ?? 1200,
+      monthlyGoalMinutes: pref?.monthlyGoalMinutes ?? 4800,
+      reviewIntervalsDays:
+        pref?.reviewIntervalsDays && pref.reviewIntervalsDays.length > 0
+          ? pref.reviewIntervalsDays
+          : [1, 7, 30],
+      uiSettings:
+        pref?.uiSettingsJson && typeof pref.uiSettingsJson === "object" && !Array.isArray(pref.uiSettingsJson)
+          ? (pref.uiSettingsJson as Record<string, unknown>)
+          : {},
+    };
+  }
+
+  @Put("study-routine")
+  async saveStudyRoutine(@CurrentUser() user: AuthJwtUser, @Body() dto: SaveStudyRoutineDto) {
+    const sanitizedItems = dto.items
+      ? dto.items
+          .filter(
+            (item) =>
+              item &&
+              typeof item.id === "string" &&
+              typeof item.weekday === "number" &&
+              item.weekday >= 0 &&
+              item.weekday <= 6 &&
+              typeof item.subjectName === "string" &&
+              item.subjectName.trim().length > 0,
+          )
+          .slice(0, 100)
+          .map((item) => ({
+            id: item.id.slice(0, 80),
+            weekday: Math.floor(item.weekday),
+            subjectId: typeof item.subjectId === "string" && item.subjectId.trim() ? item.subjectId : null,
+            subjectName: item.subjectName.trim().slice(0, 120),
+            plannedMinutes: Math.min(480, Math.max(5, Math.round(Number(item.plannedMinutes) || 45))),
+          }))
+      : undefined;
+
+    const sanitizedIntervals = dto.reviewIntervalsDays
+      ? [...new Set(dto.reviewIntervalsDays.filter((d) => Number.isInteger(d) && d >= 1 && d <= 365))].sort((a, b) => a - b)
+      : undefined;
+
+    let mergedUiSettings: Record<string, unknown> | undefined;
+    if (dto.uiSettings && typeof dto.uiSettings === "object" && !Array.isArray(dto.uiSettings)) {
+      const existingPref = await this.prisma.userPreference.findUnique({
+        where: { userId: user.userId },
+        select: { uiSettingsJson: true },
+      });
+      const currentUi =
+        existingPref?.uiSettingsJson &&
+        typeof existingPref.uiSettingsJson === "object" &&
+        !Array.isArray(existingPref.uiSettingsJson)
+          ? (existingPref.uiSettingsJson as Record<string, unknown>)
+          : {};
+      mergedUiSettings = { ...currentUi, ...dto.uiSettings };
+    }
+
+    const saved = await this.prisma.userPreference.upsert({
+      where: { userId: user.userId },
+      update: {
+        ...(sanitizedItems !== undefined
+          ? { weeklyRoutineJson: sanitizedItems as unknown as Prisma.InputJsonValue }
+          : {}),
+        ...(dto.weeklyGoalMinutes !== undefined ? { weeklyGoalMinutes: dto.weeklyGoalMinutes } : {}),
+        ...(dto.monthlyGoalMinutes !== undefined ? { monthlyGoalMinutes: dto.monthlyGoalMinutes } : {}),
+        ...(sanitizedIntervals && sanitizedIntervals.length > 0
+          ? { reviewIntervalsDays: sanitizedIntervals }
+          : {}),
+        ...(mergedUiSettings !== undefined
+          ? { uiSettingsJson: mergedUiSettings as unknown as Prisma.InputJsonValue }
+          : {}),
+      },
+      create: {
+        userId: user.userId,
+        weeklyRoutineJson: (sanitizedItems ?? []) as unknown as Prisma.InputJsonValue,
+        weeklyGoalMinutes: dto.weeklyGoalMinutes ?? 1200,
+        monthlyGoalMinutes: dto.monthlyGoalMinutes ?? 4800,
+        reviewIntervalsDays:
+          sanitizedIntervals && sanitizedIntervals.length > 0 ? sanitizedIntervals : [1, 7, 30],
+        ...(mergedUiSettings !== undefined
+          ? { uiSettingsJson: mergedUiSettings as unknown as Prisma.InputJsonValue }
+          : {}),
+      },
+    });
+
+    return {
+      items: Array.isArray(saved.weeklyRoutineJson) ? saved.weeklyRoutineJson : [],
+      weeklyGoalMinutes: saved.weeklyGoalMinutes,
+      monthlyGoalMinutes: saved.monthlyGoalMinutes,
+      reviewIntervalsDays: saved.reviewIntervalsDays,
+      uiSettings:
+        saved.uiSettingsJson && typeof saved.uiSettingsJson === "object" && !Array.isArray(saved.uiSettingsJson)
+          ? (saved.uiSettingsJson as Record<string, unknown>)
+          : {},
     };
   }
 

@@ -45,6 +45,10 @@ class QuestionOptionDto {
 }
 
 export class CreateQuestionDto {
+  @IsOptional()
+  @IsString()
+  supportTextMarkdown?: string | null;
+
   @IsString()
   @IsNotEmpty()
   statementMarkdown!: string;
@@ -201,6 +205,7 @@ function serializeQuestion(q: {
   subjectId: string | null;
   subject?: { name: string } | null;
   questionType: string;
+  supportTextMarkdown?: string | null;
   statementMarkdown: string;
   optionsJson: Prisma.JsonValue;
   answerKey: string | null;
@@ -228,6 +233,7 @@ function serializeQuestion(q: {
     subjectId: q.subjectId,
     subjectName: q.subject?.name ?? null,
     questionType: q.questionType === "true_false" ? "true_false" : "multiple_choice",
+    supportTextMarkdown: q.supportTextMarkdown ?? null,
     statementMarkdown: q.statementMarkdown,
     options,
     answerKey: q.answerKey,
@@ -437,6 +443,7 @@ export class QuestionsController {
         userId: user.userId,
         subjectId: dto.subjectId || null,
         questionType: dto.questionType,
+        supportTextMarkdown: dto.supportTextMarkdown?.trim() || null,
         statementMarkdown,
         optionsJson: options as unknown as Prisma.InputJsonValue,
         answerKey: dto.answerKey?.trim() || null,
@@ -477,6 +484,7 @@ export class QuestionsController {
         userId: user.userId,
         subjectId: item.subjectId || null,
         questionType: item.questionType,
+        supportTextMarkdown: item.supportTextMarkdown?.trim() || null,
         statementMarkdown,
         optionsJson: options as unknown as Prisma.InputJsonValue,
         answerKey: item.answerKey?.trim() || null,

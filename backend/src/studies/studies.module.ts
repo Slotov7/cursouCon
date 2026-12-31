@@ -12,7 +12,7 @@ import {
   Query,
   UseGuards,
 } from "@nestjs/common";
-import { IsIn, IsInt, IsNotEmpty, IsOptional, IsString, Max, Min } from "class-validator";
+import { IsBoolean, IsIn, IsInt, IsNotEmpty, IsOptional, IsString, Max, Min } from "class-validator";
 import { CurrentUser, type AuthJwtUser } from "../auth/current-user.decorator";
 import { JwtAuthGuard } from "../auth/jwt-auth.guard";
 import {
@@ -112,6 +112,22 @@ class FinishSessionDto {
   @IsOptional()
   @IsString()
   reviewOn?: string | null;
+
+  @IsOptional()
+  @IsBoolean()
+  autoScheduleReviews?: boolean;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(5000)
+  pagesRead?: number | null;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(200)
+  videoLessonsCount?: number | null;
 }
 
 class CreateManualStudyDto {
@@ -785,6 +801,8 @@ export class StudiesController {
           pausedStartedAt: null,
           category: dto.category?.trim() || null,
           stopPoint: dto.stopPoint?.trim() || null,
+          pagesRead: dto.pagesRead ?? null,
+          videoLessonsCount: dto.videoLessonsCount ?? null,
           summaryMarkdown: dto.summaryMarkdown?.trim() || null,
           difficulty: dto.difficulty ?? null,
           nextSteps: dto.nextSteps?.trim() || null,
@@ -812,6 +830,7 @@ export class StudiesController {
       });
 
       let createdReview = null;
+      let createdReviewsCount = 0;
       if (reviewDate && session.task.subjectId) {
         createdReview = await tx.studyReview.create({
           data: {
@@ -821,12 +840,41 @@ export class StudiesController {
           },
           include: { subject: true },
         });
+        createdReviewsCount = 1;
+      } else if (dto.autoScheduleReviews && session.task.subjectId) {
+        const pref = await tx.userPreference.findUnique({
+          where: { userId: user.userId },
+          select: { reviewIntervalsDays: true },
+        });
+        const intervals =
+          pref?.reviewIntervalsDays && pref.reviewIntervalsDays.length > 0
+            ? pref.reviewIntervalsDays
+            : [1, 7, 30];
+        const baseIso = now.toISOString().slice(0, 10);
+        for (let idx = 0; idx < intervals.length; idx += 1) {
+          const days = intervals[idx];
+          const due = new Date(`${baseIso}T00:00:00Z`);
+          due.setUTCDate(due.getUTCDate() + days);
+          const created = await tx.studyReview.create({
+            data: {
+              userId: user.userId,
+              subjectId: session.task.subjectId,
+              dueDate: due.toISOString().slice(0, 10),
+              stage: idx + 1,
+              totalStages: intervals.length,
+            },
+            include: { subject: true },
+          });
+          if (idx === 0) createdReview = created;
+          createdReviewsCount += 1;
+        }
       }
 
       return {
         alreadyCompleted: false,
         updatedSession: currentSession ?? session,
         createdReview,
+        createdReviewsCount,
       };
     });
 
@@ -834,6 +882,7 @@ export class StudiesController {
       session: serializeSession(result.updatedSession),
       xpGranted: result.alreadyCompleted ? 0 : xpGranted,
       review: result.createdReview ? serializeReview(result.createdReview) : null,
+      createdReviewsCount: result.alreadyCompleted ? 0 : (result.createdReviewsCount ?? 0),
     };
   }
 

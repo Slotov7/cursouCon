@@ -1,5 +1,6 @@
 generator client {
-  provider = "prisma-client-js"
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "debian-openssl-3.0.x"]
 }
 
 datasource db {
@@ -33,6 +34,7 @@ model User {
   flashcardReviewOperations FlashcardReviewOperation[]
   discursives               DiscursiveQuestion[]
   contests                  ManualContest[]
+  externalSimulations       ExternalSimulation[]
 }
 
 model UserPreference {
@@ -44,6 +46,11 @@ model UserPreference {
   highContrast        Boolean  @default(false)
   timezone            String   @default("system")
   gamificationVisible Boolean  @default(false)
+  weeklyGoalMinutes   Int      @default(1200)
+  monthlyGoalMinutes  Int      @default(4800)
+  reviewIntervalsDays Int[]    @default([1, 7, 30])
+  weeklyRoutineJson   Json?
+  uiSettingsJson      Json?
   updatedAt           DateTime @updatedAt
 }
 
@@ -147,9 +154,11 @@ model StudySession {
   taskId           String
   task             StudyTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
   status           String    @default("active")
-  category         String?
-  stopPoint        String?
-  effectiveSeconds Int       @default(0)
+  category          String?
+  stopPoint         String?
+  pagesRead         Int?
+  videoLessonsCount Int?
+  effectiveSeconds  Int       @default(0)
   pausedSeconds    Int       @default(0)
   startedAt        DateTime  @default(now())
   activeStartedAt  DateTime?
@@ -219,6 +228,7 @@ model Question {
   subjectId           String?
   subject             Subject? @relation(fields: [subjectId], references: [id], onDelete: SetNull)
   questionType        String   @default("multiple_choice")
+  supportTextMarkdown String?
   statementMarkdown   String
   optionsJson         Json
   answerKey           String?
@@ -405,4 +415,23 @@ model ManualContest {
   isFavorite           Boolean  @default(false)
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
+}
+
+model ExternalSimulation {
+  id             String   @id @default(uuid())
+  userId         String
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title          String
+  board          String?
+  takenOn        String
+  totalQuestions Int
+  correctCount   Int
+  wrongCount     Int
+  blankCount     Int      @default(0)
+  netScore       Float?
+  notes          String?
+  subjectsJson   Json?
+  createdAt      DateTime @default(now())
+
+  @@index([userId, takenOn])
 }

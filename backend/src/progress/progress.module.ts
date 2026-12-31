@@ -72,12 +72,31 @@ export class ProgressController {
   constructor(private readonly prisma: PrismaService) {}
 
   @Get()
-  async getProgress(@CurrentUser() user: AuthJwtUser, @Query("asOfDate") asOfDate?: string) {
+  async getProgress(
+    @CurrentUser() user: AuthJwtUser,
+    @Query("asOfDate") asOfDate?: string,
+    @Query("periodDays") periodDaysParam?: string,
+  ) {
     const pref = await this.prisma.userPreference.findUnique({
       where: { userId: user.userId },
-      select: { timezone: true },
+      select: {
+        timezone: true,
+        weeklyGoalMinutes: true,
+        monthlyGoalMinutes: true,
+      },
     });
     const timezone = pref?.timezone ?? "UTC";
+    const weeklyGoalMinutes = pref?.weeklyGoalMinutes ?? 1200;
+    const monthlyGoalMinutes = pref?.monthlyGoalMinutes ?? 4800;
+
+    const parsedPeriod: 7 | 30 | 90 | "all" =
+      periodDaysParam === "30"
+        ? 30
+        : periodDaysParam === "90"
+          ? 90
+          : periodDaysParam === "all"
+            ? "all"
+            : 7;
 
     const endDate = asOfDate
       ? assertValidIsoDate(asOfDate, "A data de referência")
@@ -101,7 +120,16 @@ export class ProgressController {
     ] = await Promise.all([
       this.prisma.studySession.findMany({
         where: { userId: user.userId, status: "completed", endedAt: { lte: queryUpperBound } },
-        select: { endedAt: true, startedAt: true, effectiveSeconds: true, xpGranted: true },
+        select: {
+          endedAt: true,
+          startedAt: true,
+          effectiveSeconds: true,
+          pausedSeconds: true,
+          category: true,
+          pagesRead: true,
+          videoLessonsCount: true,
+          xpGranted: true,
+        },
       }),
       this.prisma.studySession.findMany({
         where: {
@@ -175,6 +203,51 @@ export class ProgressController {
       correctAttemptsAll * 5 +
       otherAttemptsAll * 2;
 
+    // Period analytics (7d / 30d / 90d / all)
+    const periodStartIso =
+      parsedPeriod === "all"
+        ? null
+        : (() => {
+            const d = new Date(`${endDate}T00:00:00Z`);
+            d.setUTCDate(d.getUTCDate() - (parsedPeriod - 1));
+            return d.toISOString().slice(0, 10);
+          })();
+    const periodSessions = periodStartIso
+      ? validAllSessions.filter(
+          (s) => dateKeyInTimezone(s.endedAt ?? s.startedAt, timezone) >= periodStartIso,
+        )
+      : validAllSessions;
+    const periodEffectiveSeconds = periodSessions.reduce((sum, s) => sum + s.effectiveSeconds, 0);
+    const periodPausedSeconds = periodSessions.reduce((sum, s) => sum + (s.pausedSeconds ?? 0), 0);
+    const periodTotalWall = periodEffectiveSeconds + periodPausedSeconds;
+    const efficiencyPercent =
+      periodTotalWall > 0 ? Math.round((periodEffectiveSeconds / periodTotalWall) * 100) : 100;
+
+    const categoryMap = new Map<string, { effectiveSeconds: number; sessions: number }>();
+    for (const s of periodSessions) {
+      const key = s.category?.trim() || "Geral";
+      const prev = categoryMap.get(key) ?? { effectiveSeconds: 0, sessions: 0 };
+      prev.effectiveSeconds += s.effectiveSeconds;
+      prev.sessions += 1;
+      categoryMap.set(key, prev);
+    }
+    const byCategory = Array.from(categoryMap.entries())
+      .map(([category, stats]) => ({
+        category,
+        effectiveSeconds: stats.effectiveSeconds,
+        sessions: stats.sessions,
+        percent:
+          periodEffectiveSeconds > 0
+            ? Math.round((stats.effectiveSeconds / periodEffectiveSeconds) * 100)
+            : 0,
+      }))
+      .sort((a, b) => b.effectiveSeconds - a.effectiveSeconds);
+
+    const monthPrefix = endDate.slice(0, 7);
+    const currentMonthEffectiveSeconds = validAllSessions
+      .filter((s) => dateKeyInTimezone(s.endedAt ?? s.startedAt, timezone).startsWith(monthPrefix))
+      .reduce((sum, s) => sum + s.effectiveSeconds, 0);
+
     return {
       totalXp,
       completedSessions: validAllSessions.length,
@@ -207,6 +280,19 @@ export class ProgressController {
         firstAttemptGraded: gradedAttempts.length,
         firstAttemptCorrect: correctAttempts.length,
         completedReviews: reviewsLastSeven,
+      },
+      periodAnalytics: {
+        periodDays: parsedPeriod,
+        effectiveSeconds: periodEffectiveSeconds,
+        pausedSeconds: periodPausedSeconds,
+        efficiencyPercent,
+        sessionsCount: periodSessions.length,
+        pagesRead: periodSessions.reduce((sum, s) => sum + (s.pagesRead ?? 0), 0),
+        videoLessonsCount: periodSessions.reduce((sum, s) => sum + (s.videoLessonsCount ?? 0), 0),
+        byCategory,
+        weeklyGoalMinutes,
+        monthlyGoalMinutes,
+        currentMonthEffectiveSeconds,
       },
     };
   }

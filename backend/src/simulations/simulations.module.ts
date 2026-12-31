@@ -1,9 +1,9 @@
-import { BadRequestException, Body, Controller, Get, Module, NotFoundException, Param, Post, UseGuards } from "@nestjs/common";
-import { IsArray, IsIn, IsInt, IsNotEmpty, IsNumber, IsOptional, IsString, Max, Min } from "class-validator";
+import { BadRequestException, Body, Controller, Delete, Get, Module, NotFoundException, Param, Post, UseGuards } from "@nestjs/common";
+import { IsArray, IsIn, IsInt, IsNotEmpty, IsNumber, IsOptional, IsString, Max, MaxLength, Min } from "class-validator";
 import { Prisma } from "@prisma/client";
 import { CurrentUser, type AuthJwtUser } from "../auth/current-user.decorator";
 import { JwtAuthGuard } from "../auth/jwt-auth.guard";
-import { assertNonEmptyTrimmed, assertPreparationOwnership } from "../common/validation";
+import { assertNonEmptyTrimmed, assertPreparationOwnership, assertValidIsoDate } from "../common/validation";
 import { PrismaService } from "../prisma/prisma.service";
 
 class CreateSimulationDto {
@@ -65,6 +65,56 @@ class AnswerSimulationDto {
   elapsedSeconds?: number;
 }
 
+class CreateExternalSimulationDto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(160)
+  title!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  board?: string | null;
+
+  @IsString()
+  @IsNotEmpty()
+  takenOn!: string;
+
+  @IsInt()
+  @Min(1)
+  @Max(500)
+  totalQuestions!: number;
+
+  @IsInt()
+  @Min(0)
+  @Max(500)
+  correctCount!: number;
+
+  @IsInt()
+  @Min(0)
+  @Max(500)
+  wrongCount!: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(500)
+  blankCount?: number;
+
+  @IsOptional()
+  @IsNumber()
+  netScore?: number | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  notes?: string | null;
+
+  @IsOptional()
+  @IsArray()
+  subjects?: Array<{ subjectName: string; total: number; correct: number }>;
+}
+
 @Controller("simulations")
 @UseGuards(JwtAuthGuard)
 export class SimulationsController {
@@ -122,6 +172,7 @@ export class SimulationsController {
           selectedKey: item.selectedKey,
           result: item.result,
           elapsedSeconds: item.elapsedSeconds,
+          supportTextMarkdown: bank?.supportTextMarkdown ?? null,
           statementMarkdown: bank?.statementMarkdown ?? "",
           questionType: bank?.questionType === "true_false" ? "true_false" : "multiple_choice",
           options: Array.isArray(bank?.optionsJson)
@@ -243,6 +294,86 @@ export class SimulationsController {
       finishedAt: sim.finishedAt ? sim.finishedAt.toISOString() : null,
       createdAt: sim.createdAt.toISOString(),
     }));
+  }
+
+  @Get("external")
+  async listExternal(@CurrentUser() user: AuthJwtUser) {
+    const items = await this.prisma.externalSimulation.findMany({
+      where: { userId: user.userId },
+      orderBy: [{ takenOn: "desc" }, { createdAt: "desc" }],
+    });
+    return items.map((item) => ({
+      id: item.id,
+      title: item.title,
+      board: item.board,
+      takenOn: item.takenOn,
+      totalQuestions: item.totalQuestions,
+      correctCount: item.correctCount,
+      wrongCount: item.wrongCount,
+      blankCount: item.blankCount,
+      netScore: item.netScore,
+      notes: item.notes,
+      subjects: Array.isArray(item.subjectsJson) ? item.subjectsJson : [],
+      createdAt: item.createdAt.toISOString(),
+    }));
+  }
+
+  @Post("external")
+  async createExternal(@CurrentUser() user: AuthJwtUser, @Body() dto: CreateExternalSimulationDto) {
+    const title = assertNonEmptyTrimmed(dto.title, "O título do simulado");
+    const takenOn = assertValidIsoDate(dto.takenOn, "A data do simulado");
+    const blankCount = dto.blankCount ?? Math.max(0, dto.totalQuestions - dto.correctCount - dto.wrongCount);
+    if (dto.correctCount + dto.wrongCount > dto.totalQuestions) {
+      throw new BadRequestException("Acertos + erros não podem ultrapassar o total de questões.");
+    }
+    const sanitizedSubjects = (dto.subjects ?? [])
+      .filter((s) => s && typeof s.subjectName === "string" && s.subjectName.trim().length > 0 && Number(s.total) > 0)
+      .slice(0, 40)
+      .map((s) => ({
+        subjectName: s.subjectName.trim().slice(0, 120),
+        total: Math.max(1, Math.round(Number(s.total))),
+        correct: Math.min(Math.max(1, Math.round(Number(s.total))), Math.max(0, Math.round(Number(s.correct) || 0))),
+      }));
+
+    const created = await this.prisma.externalSimulation.create({
+      data: {
+        userId: user.userId,
+        title,
+        board: dto.board?.trim() || null,
+        takenOn,
+        totalQuestions: dto.totalQuestions,
+        correctCount: dto.correctCount,
+        wrongCount: dto.wrongCount,
+        blankCount,
+        netScore: dto.netScore ?? null,
+        notes: dto.notes?.trim() || null,
+        subjectsJson: sanitizedSubjects as unknown as Prisma.InputJsonValue,
+      },
+    });
+    return {
+      id: created.id,
+      title: created.title,
+      board: created.board,
+      takenOn: created.takenOn,
+      totalQuestions: created.totalQuestions,
+      correctCount: created.correctCount,
+      wrongCount: created.wrongCount,
+      blankCount: created.blankCount,
+      netScore: created.netScore,
+      notes: created.notes,
+      subjects: sanitizedSubjects,
+      createdAt: created.createdAt.toISOString(),
+    };
+  }
+
+  @Delete("external/:id")
+  async deleteExternal(@CurrentUser() user: AuthJwtUser, @Param("id") id: string) {
+    const existing = await this.prisma.externalSimulation.findFirst({
+      where: { id, userId: user.userId },
+    });
+    if (!existing) throw new NotFoundException("Simulado externo não encontrado.");
+    await this.prisma.externalSimulation.delete({ where: { id: existing.id } });
+    return { ok: true };
   }
 
   @Get(":id")
