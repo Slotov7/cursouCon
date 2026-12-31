@@ -834,7 +834,7 @@ export function TodayView({
   const pomodoroPhaseLabel = getPomodoroPhaseLabel(pomodoroPhase);
 
   return (
-    <div className="grid gap-6">
+    <div className="grid gap-10 lg:gap-6">
       {error && (
         <div
           className="flex items-center justify-between gap-4 rounded-2xl border border-red-500/30 bg-red-500/10 p-4 text-xs text-red-600"
@@ -885,7 +885,7 @@ export function TodayView({
       )}
 
       {/* 1. Hero Study Banner - Clean Typography & Tactile Glass Surface */}
-      <section className="glass-hero relative overflow-hidden rounded-3xl p-6 text-white shadow-xl lg:p-8 border border-white/12">
+      <section className="glass-hero relative overflow-hidden rounded-3xl p-5 text-white shadow-xl sm:p-6 lg:p-8 border border-white/12">
         <div className="relative z-10 grid gap-4 max-w-3xl">
           {/* Status Badge */}
           <div className="flex flex-wrap items-center gap-3">
@@ -1306,12 +1306,11 @@ export function TodayView({
       {/* 2. Main Dashboard Body - Tasks & Pomodoro above the fold */}
       <div className="grid items-stretch gap-6 lg:grid-cols-[minmax(0,1.2fr)_minmax(300px,.8fr)]">
         {/* Task List Container */}
-        <section className="flex flex-col rounded-2xl border border-line bg-card p-5 lg:p-6 shadow-xs">
+        <section className="flex flex-col rounded-2xl border border-line bg-card p-4 sm:p-5 lg:p-6 shadow-xs">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-4">
             <div>
-              <Eyebrow>Seu plano do dia</Eyebrow>
-              <h3 className="mt-1 font-heading text-lg font-bold text-ink">
-                Estudos de hoje · {WEEKDAY_FULL[todayWeekday]}
+              <h3 className="font-heading text-lg font-bold text-ink">
+                Plano de hoje · {WEEKDAY_FULL[todayWeekday]}
               </h3>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -1370,7 +1369,7 @@ export function TodayView({
 
           {!activeSession && (
             <form
-              className="mt-4 flex flex-wrap items-center gap-2 rounded-xl border border-line bg-paper/70 p-2.5"
+              className="mt-4 grid grid-cols-[minmax(0,1fr)_minmax(8.5rem,auto)] items-center gap-3 rounded-xl border border-line bg-paper/70 p-3 sm:flex sm:flex-wrap sm:gap-2 sm:p-2.5"
               onSubmit={(event) => {
                 event.preventDefault();
                 const chosenSubject = planSubjects.find((s) => s.id === quickSubjectId) ?? null;
@@ -1389,7 +1388,7 @@ export function TodayView({
               {planSubjects.length > 0 && (
                 <select
                   aria-label="Disciplina para estudar agora"
-                  className={`${selectClass} min-h-9 min-w-40 flex-1 text-xs`}
+                  className={`${selectClass} col-span-2 min-h-12 min-w-0 w-full text-base sm:col-span-1 sm:min-h-9 sm:min-w-40 sm:flex-1 sm:text-xs`}
                   value={quickSubjectId}
                   onChange={(event) => setQuickSubjectId(event.target.value)}
                   disabled={isQuickStarting}
@@ -1405,20 +1404,20 @@ export function TodayView({
               <input
                 type="text"
                 aria-label="Tema do estudo rápido"
-                className={`${inputClass} min-h-9 min-w-44 flex-1 text-xs`}
+                className={`${inputClass} col-span-2 min-h-12 min-w-0 w-full text-base sm:col-span-1 sm:min-h-9 sm:min-w-44 sm:flex-1 sm:text-xs`}
                 placeholder={planSubjects.length > 0 ? "Tema opcional (ex.: Crase)" : "O que você quer estudar agora?"}
                 value={quickTopic}
                 onChange={(event) => setQuickTopic(event.target.value)}
                 disabled={isQuickStarting}
               />
-              <div className="relative w-22 shrink-0">
+              <div className="relative col-span-1 w-full sm:w-22 sm:shrink-0">
                 <input
                   type="number"
                   aria-label="Duração em minutos"
                   min={5}
                   max={480}
                   step={5}
-                  className={`${inputClass} min-h-9 px-2.5 pr-8 text-xs tabular-nums`}
+                  className={`${inputClass} min-h-12 px-2.5 pr-8 text-base tabular-nums sm:min-h-9 sm:text-xs`}
                   value={quickMinutes}
                   onChange={(event) => setQuickMinutes(event.target.value)}
                   disabled={isQuickStarting}
@@ -1429,7 +1428,7 @@ export function TodayView({
               </div>
               <button
                 type="submit"
-                className={`${buttonPrimaryClass} inline-flex min-h-9 items-center gap-1.5 px-3 text-xs`}
+                className={`${buttonPrimaryClass} col-span-1 inline-flex min-h-12 w-full items-center justify-center gap-1.5 px-3 text-sm sm:col-span-1 sm:min-h-9 sm:w-auto sm:justify-start sm:text-xs`}
                 disabled={isQuickStarting}
               >
                 <FiPlay className="size-3.5" aria-hidden="true" />

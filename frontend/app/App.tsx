@@ -111,6 +111,15 @@ const primaryNavigation = [
   navigation.find((item) => item.id === "materials")!,
 ];
 
+const mobileNavigationLabels: Partial<Record<ViewId, string>> = {
+  today: "Hoje",
+  plan: "Plano",
+  practice: "Questões",
+  simulations: "Simulado",
+  progress: "Progresso",
+  materials: "Materiais",
+};
+
 const DEFAULT_APP_PREFERENCES: AppPreferences = {
   theme: "dark",
   reducedMotion: false,
@@ -737,7 +746,7 @@ function AppShell({
           <div className="flex min-w-0 items-center gap-3">
             {/* Mobile Brand */}
             <div className="lg:hidden flex items-center gap-2 shrink-0">
-              <BrandLockup />
+              <BrandLockup className="max-w-[42vw]" />
             </div>
 
             <div className="hidden sm:block min-w-0">
@@ -813,7 +822,7 @@ function AppShell({
         </header>
 
         {/* Main View Content Container */}
-        <main className="w-full min-w-0 flex-1 overflow-x-hidden px-3 py-5 pb-24 sm:px-6 lg:px-8 lg:py-6 lg:pb-8">
+        <main className="w-full min-w-0 flex-1 overflow-x-hidden px-4 py-6 pb-28 sm:px-6 lg:px-8 lg:py-6 lg:pb-8">
           {isInQuestionsHub && (
             <nav className="mb-5 flex flex-wrap items-center gap-2 rounded-2xl border border-line bg-card p-2 shadow-xs" aria-label="Tipos de questões">
               {questionsSubViews.map((sub) => {
@@ -941,7 +950,7 @@ function AppShell({
           style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
           aria-label="Navegação móvel"
         >
-          <div className="grid grid-cols-6 gap-0.5 px-1 py-1.5">
+          <div className="flex min-w-full gap-1 overflow-x-auto px-1 py-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {primaryNavigation.map((item) => {
               const isActive = activeView === item.id;
               const IconComponent = item.icon;
@@ -952,12 +961,16 @@ function AppShell({
                   type="button"
                   aria-current={isActive ? "page" : undefined}
                   onClick={() => onNavigate(item.id)}
-                  className={`flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1 text-[10px] font-semibold transition-colors ${
+                  aria-label={item.label}
+                  title={item.label}
+                  className={`flex min-h-14 min-w-14 flex-1 flex-col items-center justify-center gap-1 rounded-xl px-1 py-1 text-[10px] font-semibold transition-colors ${
                     isActive ? "bg-blue-600/15 text-blue-600 dark:text-blue-400 font-bold" : "text-muted"
                   }`}
                 >
-                  <IconComponent className="size-4.5 shrink-0" />
-                  <span className="truncate max-w-full">{item.label.split(" ")[0]}</span>
+                  <IconComponent className="size-5 shrink-0" />
+                  <span className="whitespace-nowrap leading-none">
+                    {mobileNavigationLabels[item.id] ?? item.label}
+                  </span>
                 </button>
               );
             })}
