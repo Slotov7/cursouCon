@@ -1,5 +1,7 @@
 node_modules/
 dist/
+.env
+backend/.env
 .vite/
 src-tauri/target/
 src-tauri/gen/

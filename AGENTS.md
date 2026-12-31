@@ -8,10 +8,9 @@ Este arquivo orienta a IA que implementará o projeto. Coloque-o na raiz do repo
 
 ## 1. Resumo obrigatório
 
-- Construir um aplicativo desktop local, com Tauri 2, React, TypeScript, Rust e SQLite.
-- Estudo, materiais, questões e histórico devem funcionar offline.
-- Sincronização é opcional, desativada por padrão e configurada pelo usuário. Não criar backend próprio na nuvem, servidor NestJS, login ou banco remoto.
-- TypeScript cuida da interface; Rust concentra persistência, arquivos e operações críticas.
+- Construir um aplicativo **100% Web + PWA** (React + TypeScript + Vite) com **Backend NestJS + PostgreSQL (`backend/`)**, permitindo uso sincronizado em PC, celular e tablet com autenticação e isolamento por usuário.
+- A versão desktop Tauri/Rust foi descartada.
+- React/TypeScript cuida da interface PWA; o backend NestJS + Prisma + PostgreSQL (`backend/`) concentra persistência, autenticação e regras de negócio.
 - Implementar a menor solução completa que atenda à tarefa e aos critérios de aceite.
 - Preservar dados, alterações do usuário e comportamento fora do escopo.
 - Não inventar APIs, requisitos, resultados de testes ou garantias de sincronização.
@@ -67,47 +66,35 @@ Organize como monólito modular. A separação principal é entre regras, casos 
 
 | Camada | Responsabilidade | Não deve fazer |
 |---|---|---|
-| Interface React | Exibir estado, coletar intenção, validar para ajudar o usuário | Executar SQL, definir a pontuação oficial ou escrever arquivos arbitrários |
-| Adaptador Tauri | Receber DTO, chamar caso de uso, converter resposta/erro | Concentrar todo o comportamento do negócio |
-| Aplicação | Coordenar casos de uso, transações e dependências | Depender de componentes React ou estados visuais |
-| Domínio | Regras de plano, sessões, revisões, tentativas e XP | Importar Tauri, SQL, HTTP ou caminhos de máquina |
-| Infraestrutura | SQLite, arquivos, snapshots e fontes de concursos | Definir regras de negócio escondidas em consultas ou callbacks |
+| Interface React/PWA | Exibir estado, coletar intenção, validar para ajudar o usuário | Executar SQL, definir a pontuação oficial ou armazenar segredos |
+| Cliente HTTP (`src/shared/api/`) | Serializar chamadas REST com cookie `HttpOnly` e validar contratos | Manter estado persistente em mocks de memória |
+| Controllers NestJS (`backend/src/`) | Validar DTOs (`ValidationPipe`), autenticar via JWT e chamar serviços/Prisma | Pular verificação de ownership (`userId`) ou retornar entidades cruas com segredos |
+| Domínio / Validação (`backend/src/common/`) | Regras de datas, URLs, ownership, revisões e XP | Depender de UI ou caminhos locais de máquina |
+| Persistência (`backend/prisma/`) | Schema PostgreSQL, migrações e transações atômicas (`$transaction`) | Quebrar isolamento multi-tenant |
 
 As dependências de domínio/aplicação não devem apontar para detalhes de infraestrutura. Quando precisar de inversão de dependência, defina um contrato específico, implementado pelo adaptador externo. Monte as dependências na inicialização. Um módulo simples pode conter funções e tipos sem precisar de todas essas camadas em arquivos separados.
 
 Exemplo: `finish_session` recebe um pedido; o caso de uso valida a sessão; uma transação grava conclusão e evento único de XP; o adaptador devolve o resultado; React atualiza a tela. Duas chamadas com a mesma operação não concedem XP duas vezes.
 
-### Organização inicial sugerida
+### Organização do repositório
 
 | Caminho | Conteúdo |
 |---|---|
-| `src/app/` | Inicialização, rotas e composição visual |
-| `src/features/` | Funcionalidades: plano, sessões, questões e materiais |
-| `src/shared/ui/` | Componentes visuais realmente compartilhados |
-| `src/shared/desktop/` | Ponte tipada de comandos Tauri |
-| `src-tauri/src/domain/` | Tipos e regras independentes |
-| `src-tauri/src/application/` | Casos de uso e contratos necessários |
-| `src-tauri/src/infrastructure/` | Banco, arquivos e conectores |
-| `src-tauri/src/commands/` | Adaptadores dos comandos Tauri |
-| `src-tauri/migrations/` | Migrações SQL versionadas |
+| `src/app/` | Inicialização, shell responsivo/mobile e composição visual |
+| `src/features/` | Funcionalidades: hoje, plano, sessões, questões, simulados, flashcards, discursivas e materiais |
+| `src/shared/api/` | Cliente HTTP tipado (`httpApi.ts`), runtime Web/PWA e contratos |
+| `src/shared/ui/` | Componentes visuais compartilhados, PWA status e Command Palette |
+| `backend/src/` | Módulos NestJS (`auth`, `workspaces`, `study-plans`, `studies`, `questions`, `simulations`, `flashcards`, `discursives`, `materials`, `progress`) |
+| `backend/prisma/` | Schema Prisma PostgreSQL e seeds |
 | `docs/decisions/` | Decisões relevantes, curtas e justificadas |
 
-Adapte essa organização ao repositório real. Não crie diretórios vazios ou reorganize módulos funcionais apenas para parecer mais arquitetural.
+## 6. Regras de Backend (NestJS + Prisma + PostgreSQL)
 
-## 6. Regras de Rust
-
-- Prefira código idiomático e legível. Não transportar automaticamente padrões de herança ou injeção de dependências do Java para Rust.
-- Use `Result` para falhas recuperáveis e `Option` para ausência legítima. Não usar valores mágicos para representar erro.
-- Não usar `unwrap`, `expect` ou `panic!` em caminhos que dependam de arquivos, banco, rede ou entradas do usuário. Exceções para invariantes internas devem ser justificadas; em testes podem ser apropriadas.
-- Modele estados com enums e tipos específicos quando isso impedir combinações inválidas.
-- Entenda ownership e borrowing antes de adicionar `clone`, `Arc<Mutex<_>>` ou lifetimes complexos. Copiar dados pode ser correto; não fazê-lo automaticamente para silenciar o compilador.
-- Mantenha bloqueios curtos e evite segurá-los durante I/O ou `await`.
-- Operações bloqueantes de SQLite e arquivos devem usar execução apropriada fora do caminho de interação da UI. Não chamar função síncrona pesada diretamente em uma tarefa assíncrona e supor que ela ficou não bloqueante.
-- Não introduzir `unsafe` sem necessidade demonstrável, avaliação de alternativa segura e invariantes documentadas.
-- Valide entradas novamente no núcleo, mesmo que o formulário já valide.
-- Traduza erros internos para códigos e mensagens úteis na fronteira Tauri, sem expor segredos ou conteúdo privado.
-
-O responsável pelo projeto está aprendendo Rust. Ao usar um conceito novo e relevante, explique brevemente o motivo e o fluxo de dados. Não torne cada resposta uma aula nem esconda complexidade atrás de código que ninguém consegue revisar.
+- Validar todos os DTOs com `class-validator` e `ValidationPipe({ whitelist: true, transform: true })`.
+- Sempre validar ownership por `userId` em todas as chaves estrangeiras recebidas no DTO antes de criar/atualizar/excluir.
+- Operações compostas e guardas de idempotência (ex.: conclusão de sessão + XP + revisão) devem usar `prisma.$transaction`.
+- Nunca usar fallback hardcoded de `JWT_SECRET` fora de `development`/`test`.
+- Sessões autenticadas usam cookie `HttpOnly` com `credentials: "include"`; nunca persistir JWT em `localStorage`.
 
 ## 7. Regras de React e TypeScript
 
@@ -136,11 +123,11 @@ O responsável pelo projeto está aprendendo Rust. Ao usar um conceito novo e re
 11. Testes usam diretórios temporários e fixtures sintéticas. Nunca apontar testes para a pasta real de estudos.
 12. Datas, fusos e duração têm semântica explícita. Testes de agendamento usam relógio controlável, sem depender do horário real da máquina.
 
-## 9. Privacidade e sincronização opcional
+## 9. Privacidade, modo local e modo Web/NestJS
 
-- Não criar conta do produto, backend na nuvem, servidor NestJS ou upload automático.
-- O usuário precisa configurar explicitamente o destino antes de publicar revisões para sincronização.
-- Ao desativar essa opção, preservar cópia local completa e interromper novas publicações. Não afirmar que arquivos já enviados foram removidos do provedor.
+- No **modo desktop local (Tauri)**, o app continua 100% offline por padrão; sincronização por pasta externa é opcional e configurada explicitamente pelo usuário.
+- No **modo Web/PWA (`backend/` NestJS + PostgreSQL)**, cada usuário autentica-se com isolamento estrito por `userId`; senhas usam hash seguro (`bcryptjs`/`argon2`) e nunca são expostas.
+- Ao desativar a sincronização por pasta no modo desktop, preservar cópia local completa e interromper novas publicações. Não afirmar que arquivos já enviados foram removidos do provedor.
 - Diferenciar “salvo localmente”, “revisão preparada” e estado do cliente externo. Não exibir “sincronizado” sem evidência verificável.
 - A busca de concursos usa internet, mas não envia notas, histórico ou materiais junto com a consulta.
 - Não embutir credenciais privadas compartilhadas em executável ou frontend. Não versionar segredos, bancos reais ou materiais pessoais.
